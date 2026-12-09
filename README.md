@@ -1,0 +1,127 @@
+﻿# RustKey 1.1.0 — bộ gõ tiếng Việt viết bằng Rust
+
+Bộ gõ **Telex + VNI** cho **Windows / Linux / macOS**, một codebase Rust.
+Gõ được trong **mọi ứng dụng** (Chrome, Word, Telegram, Zalo, game…), có **tự ngủ đông khi chơi game**.
+
+Bản 1.1 này bỏ hẳn cửa sổ console: mở app là ra **bảng cài đặt** có icon **dưới khay hệ thống**, giống UniKey / EVKey.
+
+---
+
+## 1. Có gì trong gói này
+
+| Thành phần | Mô tả |
+|---|---|
+| `rustkey.exe` | **App chính (bản có giao diện)** — Windows x64 |
+| `rustkey-linux-x64` | **App có giao diện** — Linux x64 (X11) |
+| `rustkey-windows-x64.exe` | Bản console (cho máy không cần giao diện, build từ `rustkey-console`) |
+| `rustkey-cli-windows-x64.exe` / `rustkey-cli-linux-x64` | CLI test engine: `echo "tieengs" \| rustkey-cli` |
+| `rustkey-1.1.0-src.zip` | Toàn bộ source Rust |
+
+### Giao diện có gì
+- Icon **dưới khay hệ thống** (Windows) / **thanh menu** (macOS) / **cửa sổ + phím tắt** (Linux).
+- Bảng cài đặt: bật/tắt bộ gõ, chọn **Telex / VNI**, **ngủ đông khi chơi game**, **khởi động cùng hệ thống**.
+- Menu chuột phải trên icon: đổi nhanh Telex/VNI, bật/tắt, mở cài đặt, thoát.
+- Đóng cửa sổ (X) = **ẩn xuống khay**, app vẫn chạy; mở lại bằng icon hoặc `Ctrl+Alt+S`.
+- Chỉ chạy **một bản**: mở lần hai sẽ gọi bản đang chạy hiện bảng cài đặt.
+- Cấu hình lưu ở `config.ini` và **giữ nguyên sau khi khởi động lại máy**.
+
+### Tính năng gõ
+- **Telex** và **VNI**, đổi qua lại bằng phím tắt hoặc trong bảng cài đặt.
+- Dấu thanh đặt đúng vị trí: `hoaf`→hòa, `hoanf`→hoàn, `nguyeenx`→nguyễn, `quyeets`→quyết, `gias`→giá, `dduwowngf`→đường.
+- Hỗ trợ `đ` (`dd`), `ă â ê ô ơ ư`, chữ HOA, gõ lại phím dấu để huỷ (`ass`→`as`), `z` xoá dấu.
+- **Tự ngủ đông khi chơi game**: thấy cửa sổ fullscreen (và không phải desktop/taskbar) là tự tắt bộ gõ → `w` ra `w`, `as` ra `as`; thoát game tự bật lại.
+
+### Phím tắt
+| Phím | Tác dụng |
+|---|---|
+| `Ctrl + Alt + V` | Bật / tắt bộ gõ |
+| `Ctrl + Alt + M` | Đổi Telex ↔ VNI |
+| `Ctrl + Alt + G` | Bật / tắt tự ngủ đông khi chơi game |
+| `Ctrl + Alt + S` | Mở bảng cài đặt |
+
+---
+
+## 2. Windows
+
+1. Chạy `rustkey.exe` → bảng cài đặt hiện ra, icon **V** nằm ở khay hệ thống (góc phải, có thể phải bấm mũi tên `^` để thấy).
+2. Bấm **Ẩn xuống khay** (hoặc nút X) là cửa sổ ẩn đi, bộ gõ vẫn chạy.
+3. Mở Chrome / Word / Zalo gõ thử: `tieengs` → tiếng.
+
+Lưu ý:
+- Nếu app/game bạn gõ chạy **quyền Administrator**, RustKey cũng phải chạy Administrator (chuột phải → Run as administrator), nếu không hook sẽ không thấy phím.
+- Cấu hình: `%APPDATA%\rustkey\config.ini`
+- Gỡ "khởi động cùng Windows": bỏ tick trong bảng cài đặt, hoặc xoá giá trị `RustKey` trong `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+
+---
+
+## 3. Linux (X11)
+
+```bash
+chmod +x rustkey-linux-x64
+sudo ./rustkey-linux-x64
+```
+
+Hoặc không muốn sudo, cài udev rule:
+
+```bash
+sudo cp packaging/60-rustkey.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger
+sudo usermod -aG input "$USER"   # rồi logout / login lại
+./rustkey-linux-x64
+```
+
+- Cửa sổ cài đặt giống bản Windows. Bấm **Ẩn cửa sổ** để ẩn; mở lại bằng `Ctrl+Alt+S` (hoặc chạy lại app, nó sẽ hiện cửa sổ đang chạy).
+- Chỉ chạy trên **phiên X11** (bộ gõ cần grab bàn phím ở tầng evdev). Wayland thuần thì dùng IBus.
+- Cấu hình: `~/.config/rustkey/config.ini`; tự khởi động: `~/.config/autostart/rustkey.desktop`.
+
+---
+
+## 4. macOS
+
+Chưa kèm binary sẵn (máy build là Linux, không link được cho Mac). Build trên máy Mac:
+
+```bash
+cargo build --release -p rustkey-gui     # ra target/release/rustkey
+```
+
+- Lần đầu chạy: System Settings → **Privacy & Security → Accessibility** → thêm `RustKey` (hoặc Terminal nếu chạy từ Terminal) rồi mở lại app.
+- App nằm trên **thanh menu** (chữ **V**), không chiếm Dock. Bấm vào là có menu: bật/tắt, Telex/VNI, ngủ đông khi chơi game, khởi động cùng macOS, thoát.
+- macOS hiện dùng **menu thanh trên** (chưa có bảng cài đặt dạng cửa sổ) — mọi thứ cần chỉnh đều nằm trong menu đó.
+- Cấu hình: `~/Library/Application Support/rustkey/config.ini`.
+
+---
+
+## 5. Build từ source
+
+```bash
+cargo test -p vncore         # test engine
+cargo build --release        # bản của hệ đang chạy
+bash build-windows.sh        # cross-compile ra Windows x64 (cần mingw-w64)
+```
+
+Sản phẩm build ra:
+- `target/release/rustkey` — app có giao diện (bin chính, dùng cho phát hành).
+- `target/release/rustkey-console` — bản console (gói phát hành đổi tên thành `rustkey-windows-x64.exe`).
+- `target/release/rustkey-cli` — CLI test engine.
+
+> Bin console đặt tên riêng (`rustkey-console`) để không trùng `rustkey` với bản GUI — trước đây trùng tên khiến Cargo ghi đè lẫn nhau và đóng gói nhầm file.
+
+Cấu trúc:
+
+```
+crates/
+  vncore/        engine Telex + VNI (không crate ngoài, có test)
+  rustkey-core/  runtime + settings + hook bàn phím 3 hệ
+  rustkey-gui/   app có giao diện (Win32 / X11+Xft / AppKit)
+  rustkey-ime/   bản console
+  rustkey-cli/   CLI
+```
+
+---
+
+## 6. Giới hạn đã biết
+
+- Bảng phím đang map theo layout **US QWERTY**; layout khác (AZERTY, Telex trên bàn phím Nhật…) có thể lệch.
+- Chưa có **gõ tắt / macro** (gõ `vn` → Việt Nam).
+- Linux chỉ hỗ trợ **X11**; tray icon kiểu AppIndicator chưa có (phải dùng `Ctrl+Alt+S` để mở lại cửa sổ).
+- macOS mới ở mức **menu thanh trên**, chưa có cửa sổ cài đặt riêng.

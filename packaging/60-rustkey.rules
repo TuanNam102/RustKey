@@ -1,0 +1,6 @@
+﻿# rustkey — cho phép user nhóm "input" dùng bộ gõ mà không cần sudo
+# sudo cp packaging/60-rustkey.rules /etc/udev/rules.d/
+# sudo udevadm control --reload-rules && sudo udevadm trigger
+# sudo usermod -aG input "$USER"   (rồi logout/login)
+KERNEL=="uinput", SUBSYSTEM=="misc", MODE="0660", GROUP="input", OPTIONS+="static_node=uinput"
+SUBSYSTEM=="input", KERNEL=="event*", MODE="0660", GROUP="input"

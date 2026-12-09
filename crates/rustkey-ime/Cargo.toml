@@ -1,0 +1,14 @@
+[package]
+name = "rustkey-ime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "RustKey — bộ gõ tiếng Việt cho Windows / Linux / macOS (bản console)"
+
+[dependencies]
+vncore = { path = "../vncore" }
+rustkey-core = { path = "../rustkey-core" }
+
+[[bin]]
+name = "rustkey-console"
+path = "src/main.rs"

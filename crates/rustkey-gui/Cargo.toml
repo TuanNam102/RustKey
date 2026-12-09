@@ -1,0 +1,16 @@
+[package]
+name = "rustkey-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "RustKey — bộ gõ tiếng Việt có giao diện (khay hệ thống + bảng cài đặt)"
+
+[dependencies]
+vncore = { path = "../vncore" }
+rustkey-core = { path = "../rustkey-core" }
+
+[[bin]]
+name = "rustkey"
+path = "src/main.rs"
+
+

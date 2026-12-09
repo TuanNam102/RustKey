@@ -1,0 +1,23 @@
+﻿name: build
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo test -p vncore
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rustkey-${{ matrix.os }}
+          path: |
+            target/release/rustkey
+            target/release/rustkey.exe
+            target/release/rustkey-console
+            target/release/rustkey-console.exe
+            target/release/rustkey-cli
+            target/release/rustkey-cli.exe

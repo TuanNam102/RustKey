@@ -1,0 +1,9 @@
+[package]
+name = "rustkey-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "RustKey — lõi dùng chung: engine, cấu hình, hook bàn phím cho 3 hệ"
+
+[dependencies]
+vncore = { path = "../vncore" }

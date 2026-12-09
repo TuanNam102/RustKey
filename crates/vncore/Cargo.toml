@@ -1,0 +1,10 @@
+[package]
+name = "vncore"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Engine gõ tiếng Việt (Telex + VNI), thuần Rust, zero dependency"
+
+[lib]
+name = "vncore"
+path = "src/lib.rs"

@@ -1,0 +1,13 @@
+# Rust build output
+/target/
+
+# Packaging output
+/bin/
+*.exe
+*.dll
+*.pdb
+*.zip
+
+# OS junk
+.DS_Store
+Thumbs.db

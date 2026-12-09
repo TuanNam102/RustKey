@@ -1,0 +1,13 @@
+﻿[package]
+name = "rustkey-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Công cụ dòng lệnh: gõ phím thô -> chữ Việt (để test engine / dùng trong script)"
+
+[dependencies]
+vncore = { path = "../vncore" }
+
+[[bin]]
+name = "rustkey-cli"
+path = "src/main.rs"
