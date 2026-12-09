@@ -757,3 +757,9 @@ pub fn set_autostart(on: bool) -> bool {
     );
     std::fs::write(&path, entry).is_ok()
 }
+
+/// Ứng dụng foreground — chưa hỗ trợ trên Linux (dùng cho cấu hình theo ứng dụng).
+pub fn foreground_app() -> Option<String> {
+    None
+}
+

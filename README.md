@@ -19,8 +19,8 @@ Bản 1.1 này bỏ hẳn cửa sổ console: mở app là ra **bảng cài đ�
 
 ### Giao diện có gì
 - Icon **dưới khay hệ thống** (Windows) / **thanh menu** (macOS) / **cửa sổ + phím tắt** (Linux).
-- Bảng cài đặt: bật/tắt bộ gõ, chọn **Telex / VNI**, **ngủ đông khi chơi game**, **khởi động cùng hệ thống**.
-- Menu chuột phải trên icon: đổi nhanh Telex/VNI, bật/tắt, mở cài đặt, thoát.
+- Bảng cài đặt kiểu UniKey, mọi tuỳ chọn đều hoạt động: bảng mã (Unicode / Unicode tổ hợp / VIQR), kiểu gõ (Telex / VNI), phím chuyển, đặt dấu thanh (cổ điển / kiểu mới), gõ tự do, kiểm tra chính tả, tự sửa lỗi gõ, chuẩn hoá Clipboard sang Unicode, thông báo đổi chế độ, cảnh báo đổi ngôn ngữ, gõ tắt (kèm bảng gõ tắt chỉnh sửa trực tiếp), hiện hội thoại khi khởi động, khởi động cùng hệ thống, ghi nhớ theo ứng dụng, giao diện tiếng Việt/Anh, ngủ đông khi chơi game. Nút Trợ giúp / Giới thiệu / Mặc định / Thu nhỏ / Đóng / Thoát.
+- Menu chuột phải trên icon: đổi nhanh Telex/VNI, bật/tắt, chuẩn hoá Clipboard, mở cài đặt, thoát.
 - Đóng cửa sổ (X) = **ẩn xuống khay**, app vẫn chạy; mở lại bằng icon hoặc `Ctrl+Alt+S`.
 - Chỉ chạy **một bản**: mở lần hai sẽ gọi bản đang chạy hiện bảng cài đặt.
 - Cấu hình lưu ở `config.ini` và **giữ nguyên sau khi khởi động lại máy**.
@@ -122,6 +122,6 @@ crates/
 ## 6. Giới hạn đã biết
 
 - Bảng phím đang map theo layout **US QWERTY**; layout khác (AZERTY, Telex trên bàn phím Nhật…) có thể lệch.
-- Chưa có **gõ tắt / macro** (gõ `vn` → Việt Nam).
+- Gõ tắt / macro đã có: bật **Cho phép gõ tắt**, mở **Bảng gõ tắt…** để định nghĩa `tắt=nội dung` (ví dụ `vn=Việt Nam`); hoạt động cả khi tiếng Việt đang tắt nếu bật tuỳ chọn riêng.
 - Linux chỉ hỗ trợ **X11**; tray icon kiểu AppIndicator chưa có (phải dùng `Ctrl+Alt+S` để mở lại cửa sổ).
 - macOS mới ở mức **menu thanh trên**, chưa có cửa sổ cài đặt riêng.

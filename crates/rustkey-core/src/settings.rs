@@ -4,12 +4,64 @@
 //! - Windows: `%APPDATA%\rustkey\config.ini`
 //! - Linux:   `~/.config/rustkey/config.ini`
 //! - macOS:   `~/Library/Application Support/rustkey/config.ini`
+//!
+//! Bảng gõ tắt lưu riêng ở `shortcuts.ini`, trạng thái theo ứng dụng ở `apps.ini`.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Mutex;
 
-pub use vncore::Method;
+pub use vncore::{Encoding, Method, Options, ToneStyle};
+
+/// Tổ hợp phím dùng để bật/tắt chế độ tiếng Việt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SwitchKey {
+    CtrlAltV,
+    CtrlAltSpace,
+    AltZ,
+}
+
+impl SwitchKey {
+    pub fn name(self) -> &'static str {
+        match self {
+            SwitchKey::CtrlAltV => "Ctrl + Alt + V",
+            SwitchKey::CtrlAltSpace => "Ctrl + Alt + Space",
+            SwitchKey::AltZ => "Alt + Z",
+        }
+    }
+
+    pub fn from_name(s: &str) -> SwitchKey {
+        let s = s.trim().to_ascii_lowercase();
+        if s.contains("space") || s.contains("khoang") || s.contains("dau cach") {
+            SwitchKey::CtrlAltSpace
+        } else if s.contains("alt+z") || s.contains("alt + z") || s == "altz" {
+            SwitchKey::AltZ
+        } else {
+            SwitchKey::CtrlAltV
+        }
+    }
+
+    /// Phím này có phải tổ hợp chuyển chế độ không?
+    pub fn matches(self, c: Option<char>, ctrl: bool, alt: bool) -> bool {
+        let ch = match c {
+            Some(ch) => ch.to_ascii_lowercase(),
+            None => return false,
+        };
+        match self {
+            SwitchKey::CtrlAltV => ctrl && alt && ch == 'v',
+            SwitchKey::CtrlAltSpace => ctrl && alt && ch == ' ',
+            SwitchKey::AltZ => alt && !ctrl && ch == 'z',
+        }
+    }
+
+    pub fn all() -> [SwitchKey; 3] {
+        [
+            SwitchKey::CtrlAltV,
+            SwitchKey::CtrlAltSpace,
+            SwitchKey::AltZ,
+        ]
+    }
+}
 
 /// Trạng thái người dùng nhìn thấy trong bảng cài đặt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +74,34 @@ pub struct Settings {
     pub auto_sleep: bool,
     /// Chạy cùng hệ thống khi đăng nhập.
     pub autostart: bool,
+    /// Bảng mã đầu ra.
+    pub encoding: Encoding,
+    /// Kiểu đặt dấu thanh.
+    pub tone_style: ToneStyle,
+    /// Tổ hợp phím chuyển tiếng Việt / tiếng Anh.
+    pub switch_key: SwitchKey,
+    /// Cho phép gõ tự do (từ không hợp lệ vẫn bỏ dấu).
+    pub free_typing: bool,
+    /// Kiểm tra chính tả.
+    pub spell_check: bool,
+    /// Tự động khôi phục phím với từ sai.
+    pub auto_correct: bool,
+    /// Lệnh chuẩn hoá clipboard sang Unicode dựng sẵn.
+    pub clipboard_unicode: bool,
+    /// Hiện thông báo khi đổi trạng thái.
+    pub notify: bool,
+    /// Cảnh báo khi chuyển ngôn ngữ.
+    pub warn_switch: bool,
+    /// Cho phép gõ tắt.
+    pub shortcuts_enabled: bool,
+    /// Gõ tắt cả khi đang tắt tiếng Việt.
+    pub shortcuts_when_off: bool,
+    /// Hiện bảng cài đặt khi khởi động.
+    pub show_on_start: bool,
+    /// Ghi nhớ bật/tắt theo ứng dụng đang dùng.
+    pub per_app: bool,
+    /// Giao diện tiếng Việt (tắt = tiếng Anh).
+    pub vietnamese_ui: bool,
 }
 
 impl Default for Settings {
@@ -31,6 +111,20 @@ impl Default for Settings {
             method: Method::Telex,
             auto_sleep: true,
             autostart: false,
+            encoding: Encoding::Unicode,
+            tone_style: ToneStyle::Traditional,
+            switch_key: SwitchKey::CtrlAltV,
+            free_typing: true,
+            spell_check: false,
+            auto_correct: true,
+            clipboard_unicode: false,
+            notify: true,
+            warn_switch: true,
+            shortcuts_enabled: false,
+            shortcuts_when_off: false,
+            show_on_start: true,
+            per_app: false,
+            vietnamese_ui: true,
         }
     }
 }
@@ -40,6 +134,20 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     method: Method::Telex,
     auto_sleep: true,
     autostart: false,
+    encoding: Encoding::Unicode,
+    tone_style: ToneStyle::Traditional,
+    switch_key: SwitchKey::CtrlAltV,
+    free_typing: true,
+    spell_check: false,
+    auto_correct: true,
+    clipboard_unicode: false,
+    notify: true,
+    warn_switch: true,
+    shortcuts_enabled: false,
+    shortcuts_when_off: false,
+    show_on_start: true,
+    per_app: false,
+    vietnamese_ui: true,
 });
 
 /// Cờ báo cho tầng GUI biết có việc cần làm (đổi phím tắt, mở bảng cài đặt...).
@@ -98,6 +206,186 @@ pub fn update_and_save<F: FnOnce(&mut Settings)>(f: F) -> Settings {
     s
 }
 
+// ─────────────────────────── thông báo cho GUI ───────────────────────────
+
+static NOTIFICATION: Mutex<Option<String>> = Mutex::new(None);
+
+/// Đặt một dòng thông báo để GUI hiện ở khay hệ thống.
+pub fn notify(msg: impl Into<String>) {
+    if let Ok(mut g) = NOTIFICATION.lock() {
+        *g = Some(msg.into());
+    }
+}
+
+/// Lấy (và xoá) thông báo đang chờ.
+pub fn take_notification() -> Option<String> {
+    match NOTIFICATION.lock() {
+        Ok(mut g) => g.take(),
+        Err(p) => p.into_inner().take(),
+    }
+}
+
+// ─────────────────────────── gõ tắt ───────────────────────────
+
+static SHORTCUTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+pub fn shortcuts() -> Vec<(String, String)> {
+    match SHORTCUTS.lock() {
+        Ok(g) => g.clone(),
+        Err(p) => p.into_inner().clone(),
+    }
+}
+
+pub fn set_shortcuts(list: Vec<(String, String)>) {
+    let clean: Vec<(String, String)> = list
+        .into_iter()
+        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v))
+        .filter(|(k, _)| !k.is_empty())
+        .collect();
+    match SHORTCUTS.lock() {
+        Ok(mut g) => *g = clean,
+        Err(p) => *p.into_inner() = clean,
+    }
+    notify_changed();
+}
+
+pub fn lookup_shortcut(key: &str) -> Option<String> {
+    let key = key.trim().to_ascii_lowercase();
+    match SHORTCUTS.lock() {
+        Ok(g) => g
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.clone()),
+        Err(p) => p
+            .into_inner()
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| v.clone()),
+    }
+}
+
+pub fn shortcuts_path() -> PathBuf {
+    config_dir().join("shortcuts.ini")
+}
+
+pub fn load_shortcuts() {
+    let mut list = Vec::new();
+    if let Ok(text) = std::fs::read_to_string(shortcuts_path()) {
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            if let Some((k, v)) = line.split_once('=') {
+                let k = k.trim().to_ascii_lowercase();
+                if !k.is_empty() {
+                    list.push((k, v.to_string()));
+                }
+            }
+        }
+    }
+    match SHORTCUTS.lock() {
+        Ok(mut g) => *g = list,
+        Err(p) => *p.into_inner() = list,
+    }
+}
+
+pub fn save_shortcuts() -> Result<(), std::io::Error> {
+    let dir = config_dir();
+    std::fs::create_dir_all(&dir)?;
+    let list = shortcuts();
+    let mut text = String::from("# RustKey - bang go tat (moi dong: tu-tat=noi-dung)\n");
+    for (k, v) in list {
+        text.push_str(&k);
+        text.push('=');
+        text.push_str(&v);
+        text.push('\n');
+    }
+    let path = shortcuts_path();
+    let tmp = path.with_extension("ini.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
+// ─────────────────────────── trạng thái theo ứng dụng ───────────────────────────
+
+static APP_STATES: Mutex<Vec<(String, bool)>> = Mutex::new(Vec::new());
+
+pub fn apps_path() -> PathBuf {
+    config_dir().join("apps.ini")
+}
+
+pub fn app_enabled(app: &str) -> Option<bool> {
+    match APP_STATES.lock() {
+        Ok(g) => lookup_app(&g, app),
+        Err(p) => lookup_app(&p.into_inner(), app),
+    }
+}
+
+fn lookup_app(list: &[(String, bool)], app: &str) -> Option<bool> {
+    list.iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(app))
+        .map(|(_, v)| *v)
+}
+
+pub fn set_app_enabled(app: &str, on: bool) {
+    if app.is_empty() {
+        return;
+    }
+    let mut list = match APP_STATES.lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
+    };
+    if let Some(slot) = list.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(app)) {
+        slot.1 = on;
+    } else {
+        list.push((app.to_string(), on));
+    }
+}
+
+pub fn load_app_states() {
+    let mut list = Vec::new();
+    if let Ok(text) = std::fs::read_to_string(apps_path()) {
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+                continue;
+            }
+            if let Some((on, app)) = line.split_once('|') {
+                let app = app.trim();
+                if !app.is_empty() {
+                    list.push((app.to_string(), on.trim() == "1"));
+                }
+            }
+        }
+    }
+    match APP_STATES.lock() {
+        Ok(mut g) => *g = list,
+        Err(p) => *p.into_inner() = list,
+    }
+}
+
+pub fn save_app_states() -> Result<(), std::io::Error> {
+    let dir = config_dir();
+    std::fs::create_dir_all(&dir)?;
+    let list = match APP_STATES.lock() {
+        Ok(g) => g.clone(),
+        Err(p) => p.into_inner().clone(),
+    };
+    let mut text = String::from("# RustKey - trang thai theo ung dung (1|duong-dan)\n");
+    for (app, on) in list {
+        text.push_str(if on { "1|" } else { "0|" });
+        text.push_str(&app);
+        text.push('\n');
+    }
+    let path = apps_path();
+    let tmp = path.with_extension("ini.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, &path)?;
+    Ok(())
+}
+
 // ─────────────────────────── file cấu hình ───────────────────────────
 
 pub fn config_dir() -> PathBuf {
@@ -130,6 +418,15 @@ pub fn config_path() -> PathBuf {
 }
 
 impl Settings {
+    /// Tuỳ chọn chuyển cho engine vncore.
+    pub fn engine_options(&self) -> Options {
+        Options {
+            encoding: self.encoding,
+            tone_style: self.tone_style,
+            free_typing: self.free_typing,
+        }
+    }
+
     /// Đọc cấu hình đã lưu (thiếu file thì dùng mặc định).
     pub fn load() -> Settings {
         let mut s = Settings::default();
@@ -150,6 +447,20 @@ impl Settings {
                     "auto_sleep" => s.auto_sleep = v != "0",
                     "autostart" => s.autostart = v != "0",
                     "method" => s.method = Method::from_name(v),
+                    "encoding" => s.encoding = Encoding::from_name(v),
+                    "tone_style" => s.tone_style = ToneStyle::from_name(v),
+                    "switch_key" => s.switch_key = SwitchKey::from_name(v),
+                    "free_typing" => s.free_typing = v != "0",
+                    "spell_check" => s.spell_check = v != "0",
+                    "auto_correct" => s.auto_correct = v != "0",
+                    "clipboard_unicode" => s.clipboard_unicode = v != "0",
+                    "notify" => s.notify = v != "0",
+                    "warn_switch" => s.warn_switch = v != "0",
+                    "shortcuts" => s.shortcuts_enabled = v != "0",
+                    "shortcuts_when_off" => s.shortcuts_when_off = v != "0",
+                    "show_on_start" => s.show_on_start = v != "0",
+                    "per_app" => s.per_app = v != "0",
+                    "vietnamese_ui" => s.vietnamese_ui = v != "0",
                     _ => {}
                 }
             }
@@ -164,6 +475,8 @@ impl Settings {
     pub fn load_into_global() -> Settings {
         let s = Settings::load();
         set(s);
+        load_shortcuts();
+        load_app_states();
         s
     }
 
@@ -177,11 +490,39 @@ impl Settings {
              enabled={}\n\
              method={}\n\
              auto_sleep={}\n\
-             autostart={}\n",
+             autostart={}\n\
+             encoding={}\n\
+             tone_style={}\n\
+             switch_key={}\n\
+             free_typing={}\n\
+             spell_check={}\n\
+             auto_correct={}\n\
+             clipboard_unicode={}\n\
+             notify={}\n\
+             warn_switch={}\n\
+             shortcuts={}\n\
+             shortcuts_when_off={}\n\
+             show_on_start={}\n\
+             per_app={}\n\
+             vietnamese_ui={}\n",
             if self.enabled { 1 } else { 0 },
             self.method.name().to_ascii_lowercase(),
             if self.auto_sleep { 1 } else { 0 },
-            if self.autostart { 1 } else { 0 }
+            if self.autostart { 1 } else { 0 },
+            self.encoding.name(),
+            self.tone_style.name(),
+            self.switch_key.name(),
+            if self.free_typing { 1 } else { 0 },
+            if self.spell_check { 1 } else { 0 },
+            if self.auto_correct { 1 } else { 0 },
+            if self.clipboard_unicode { 1 } else { 0 },
+            if self.notify { 1 } else { 0 },
+            if self.warn_switch { 1 } else { 0 },
+            if self.shortcuts_enabled { 1 } else { 0 },
+            if self.shortcuts_when_off { 1 } else { 0 },
+            if self.show_on_start { 1 } else { 0 },
+            if self.per_app { 1 } else { 0 },
+            if self.vietnamese_ui { 1 } else { 0 }
         );
         std::fs::write(&tmp_path, text)?;
         std::fs::rename(&tmp_path, &path)?;

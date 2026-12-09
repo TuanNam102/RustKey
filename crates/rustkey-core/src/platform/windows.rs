@@ -133,6 +133,7 @@ extern "system" {
     fn GetKeyState(vk: i32) -> i16;
     fn SendInput(cinputs: u32, pinputs: *const INPUT, cbsize: i32) -> u32;
     fn GetForegroundWindow() -> HWND;
+    fn GetWindowThreadProcessId(hwnd: HWND, pid: *mut u32) -> u32;
     fn GetWindowRect(hwnd: HWND, rect: *mut RECT) -> i32;
     fn IsWindowVisible(hwnd: HWND) -> i32;
     fn GetClassNameW(hwnd: HWND, buf: *mut u16, n: i32) -> i32;
@@ -144,6 +145,37 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> HMODULE;
+    fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
+    fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
+    fn CloseHandle(handle: isize) -> i32;
+}
+
+/// Đường dẫn đầy đủ của tiến trình đang giữ cửa sổ foreground (nếu lấy được).
+pub fn foreground_app() -> Option<String> {
+    const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd == 0 {
+            return None;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        if pid == 0 {
+            return None;
+        }
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle == 0 {
+            return None;
+        }
+        let mut buf = [0u16; 512];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, 0, buf.as_mut_ptr(), &mut len);
+        CloseHandle(handle);
+        if ok == 0 || len == 0 {
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
+    }
 }
 
 static RT: Mutex<Option<Runtime>> = Mutex::new(None);

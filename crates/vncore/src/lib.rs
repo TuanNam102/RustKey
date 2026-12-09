@@ -38,6 +38,85 @@ impl Method {
     }
 }
 
+/// Bảng mã đầu ra. Engine luôn tính chữ Việt trước, rồi mã hoá theo lựa chọn này.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Encoding {
+    /// Unicode dựng sẵn (NFC) — mặc định, dùng cho mọi ứng dụng hiện đại.
+    Unicode,
+    /// Unicode tổ hợp (NFD): chữ gốc + dấu phụ rời.
+    UnicodeCompound,
+    /// VIQR: biểu diễn ASCII (vd `vie^.t`).
+    Viqr,
+}
+
+impl Encoding {
+    pub fn name(self) -> &'static str {
+        match self {
+            Encoding::Unicode => "Unicode",
+            Encoding::UnicodeCompound => "Unicode tổ hợp",
+            Encoding::Viqr => "VIQR",
+        }
+    }
+    pub fn from_name(s: &str) -> Encoding {
+        let s = s.trim().to_ascii_lowercase();
+        if s.contains("to hop") || s.contains("tohop") || s.contains("compound") || s.contains("nfd") {
+            Encoding::UnicodeCompound
+        } else if s.contains("viqr") {
+            Encoding::Viqr
+        } else {
+            Encoding::Unicode
+        }
+    }
+    pub fn all() -> [Encoding; 3] {
+        [Encoding::Unicode, Encoding::UnicodeCompound, Encoding::Viqr]
+    }
+}
+
+/// Cách đặt dấu thanh cho các vần `oa`, `oe`, `uy` ở cuối từ.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ToneStyle {
+    /// Kiểu mới: hoá, thuỷ, khoẻ (theo phát âm).
+    Modern,
+    /// Kiểu cổ điển: hóa, thủy, khỏe (cân đối chữ).
+    Traditional,
+}
+
+impl ToneStyle {
+    pub fn name(self) -> &'static str {
+        match self {
+            ToneStyle::Modern => "Kiểu mới",
+            ToneStyle::Traditional => "Cổ điển",
+        }
+    }
+    pub fn from_name(s: &str) -> ToneStyle {
+        let s = s.trim().to_ascii_lowercase();
+        if s.contains("moi") || s.contains("modern") || s.contains("new") {
+            ToneStyle::Modern
+        } else {
+            ToneStyle::Traditional
+        }
+    }
+}
+
+/// Tuỳ chọn ảnh hưởng tới engine. `Default` giữ nguyên hành vi cũ.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Options {
+    pub encoding: Encoding,
+    pub tone_style: ToneStyle,
+    /// Cho phép gõ tự do: từ không hợp lệ vẫn được bỏ dấu.
+    pub free_typing: bool,
+}
+
+impl Default for Options {
+    fn default() -> Options {
+        Options {
+            encoding: Encoding::Unicode,
+            tone_style: ToneStyle::Traditional,
+            free_typing: true,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tone {
     Sac,
@@ -57,6 +136,26 @@ impl Tone {
             Tone::Nang => 5,
         }
     }
+    /// Dấu tổ hợp Unicode (NFD).
+    fn combining(self) -> char {
+        match self {
+            Tone::Sac => '\u{0301}',
+            Tone::Huyen => '\u{0300}',
+            Tone::Hoi => '\u{0309}',
+            Tone::Nga => '\u{0303}',
+            Tone::Nang => '\u{0323}',
+        }
+    }
+    /// Ký hiệu VIQR.
+    fn viqr(self) -> char {
+        match self {
+            Tone::Sac => '\'',
+            Tone::Huyen => '`',
+            Tone::Hoi => '?',
+            Tone::Nga => '~',
+            Tone::Nang => '.',
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -66,6 +165,27 @@ enum Shape {
     Breve,      // ă
     Horn,       // ơ ư
     Stroke,     // đ
+}
+
+impl Shape {
+    /// Dấu phụ tổ hợp Unicode (NFD).
+    fn combining(self) -> Option<char> {
+        match self {
+            Shape::Circumflex => Some('\u{0302}'),
+            Shape::Breve => Some('\u{0306}'),
+            Shape::Horn => Some('\u{031B}'),
+            _ => None,
+        }
+    }
+    /// Ký hiệu VIQR đứng sau nguyên âm.
+    fn viqr(self) -> Option<char> {
+        match self {
+            Shape::Circumflex => Some('^'),
+            Shape::Breve => Some('('),
+            Shape::Horn => Some('+'),
+            _ => None,
+        }
+    }
 }
 
 /// Một chữ trong từ đang gõ: chữ gốc + biến thể + dấu thanh.
@@ -178,7 +298,7 @@ fn shape_modifier(c: char, method: Method) -> Option<ShapeTarget> {
 
 // ─────────────────────────── vị trí đặt dấu thanh ───────────────────────────
 
-fn tone_position(ls: &[L]) -> Option<usize> {
+fn tone_position(ls: &[L], style: ToneStyle) -> Option<usize> {
     let mut vowels: Vec<usize> = Vec::new();
     for (i, l) in ls.iter().enumerate() {
         if !is_vowel(l.base) {
@@ -215,8 +335,15 @@ fn tone_position(ls: &[L]) -> Option<usize> {
         2 => {
             if has_final {
                 Some(vowels[1]) // hoàn, toán
+            } else if style == ToneStyle::Modern
+                && matches!(
+                    (ls[vowels[0]].base, ls[vowels[1]].base),
+                    ('o', 'a') | ('o', 'e') | ('u', 'y')
+                )
+            {
+                Some(vowels[1]) // hoá, khoẻ, thuỷ
             } else {
-                Some(vowels[0]) // hòa, khỏe, thủy, chào, tôi
+                Some(vowels[0]) // hóa, khỏe, thủy, chào, tôi
             }
         }
         _ => Some(vowels[vowels.len() / 2]), // oai → oái, uyê → ê (đã xử lý ở bước 1)
@@ -237,17 +364,65 @@ fn has_vowel_after(ls: &[L], i: usize) -> bool {
 /// assert_eq!(transform("vie6t5", Method::Vni), "việt");
 /// ```
 pub fn transform(raw: &str, method: Method) -> String {
+    transform_with(raw, method, Options::default())
+}
+
+/// Như [`transform`] nhưng có tuỳ chọn bảng mã / đặt dấu.
+pub fn transform_with(raw: &str, method: Method, opts: Options) -> String {
     let mut parsed = parse(raw, method);
-    if let Some(pos) = tone_position(&parsed.letters) {
+    if let Some(pos) = tone_position(&parsed.letters, opts.tone_style) {
         if let Some(t) = parsed.tone {
             parsed.letters[pos].tone = Some(t);
         }
     }
-    let mut out = String::with_capacity(raw.len() + 4);
-    for l in &parsed.letters {
-        out.push(render(l));
+    render_all(&parsed.letters, opts.encoding)
+}
+
+/// Mã hoá danh sách chữ đã phân tích sang bảng mã đích.
+fn render_all(ls: &[L], encoding: Encoding) -> String {
+    let mut out = String::with_capacity(ls.len() + 4);
+    for l in ls {
+        match encoding {
+            Encoding::Unicode => out.push(render(l)),
+            Encoding::UnicodeCompound => {
+                if l.shape == Shape::Stroke {
+                    out.push(render(l)); // đ không tách được
+                    continue;
+                }
+                push_case(&mut out, l.base, l.upper);
+                if let Some(c) = l.shape.combining() {
+                    out.push(c);
+                }
+                if let Some(t) = l.tone {
+                    out.push(t.combining());
+                }
+            }
+            Encoding::Viqr => {
+                if l.shape == Shape::Stroke {
+                    let d = if l.upper { 'D' } else { 'd' };
+                    out.push(d);
+                    out.push(d);
+                    continue;
+                }
+                push_case(&mut out, l.base, l.upper);
+                if let Some(c) = l.shape.viqr() {
+                    out.push(c);
+                }
+                if let Some(t) = l.tone {
+                    out.push(t.viqr());
+                }
+            }
+        }
     }
     out
+}
+
+fn push_case(out: &mut String, c: char, upper: bool) {
+    if upper {
+        out.push(c.to_ascii_uppercase());
+    } else {
+        out.push(c);
+    }
 }
 
 struct Parsed {
@@ -454,6 +629,86 @@ fn apply_shape(
     }
 }
 
+// ─────────────────────────── kiểm tra chính tả ───────────────────────────
+
+const INITIALS: &[&str] = &[
+    "", "b", "c", "ch", "d", "g", "gh", "gi", "h", "k", "kh", "l", "m", "n", "ng", "ngh",
+    "nh", "p", "ph", "q", "qu", "r", "s", "t", "th", "tr", "v", "x",
+];
+
+const FINALS: &[&str] = &["", "c", "ch", "m", "n", "ng", "nh", "p", "t"];
+
+const VOWELS: &[&str] = &[
+    "a", "ă", "â", "e", "ê", "i", "o", "ô", "ơ", "u", "ư", "y", "ai", "ao", "au", "ay", "âu",
+    "ây", "eo", "êu", "ia", "iê", "iu", "oa", "oă", "oe", "oi", "ôi", "ơi", "oo", "ua", "uâ",
+    "uê", "ui", "uô", "uơ", "uy", "ưa", "ưi", "ưu", "ươ", "yê", "yêu", "uyê", "uya", "uyu",
+    "oai", "oao", "oay", "oeo", "uây", "uôi", "ươi", "ươu", "iêu", "yểu",
+];
+
+/// Chữ cái gốc kèm dấu phụ (không có dấu thanh) để so khớp bảng vần.
+fn shaped_char(l: &L) -> char {
+    match (l.base, l.shape) {
+        ('a', Shape::Circumflex) => 'â',
+        ('a', Shape::Breve) => 'ă',
+        ('e', Shape::Circumflex) => 'ê',
+        ('o', Shape::Circumflex) => 'ô',
+        ('o', Shape::Horn) => 'ơ',
+        ('u', Shape::Horn) => 'ư',
+        _ => l.base,
+    }
+}
+
+/// Từ thô có phải một âm tiết tiếng Việt hợp lệ (hoặc tiền tố hợp lệ) không?
+pub fn is_valid_word(raw: &str, method: Method) -> bool {
+    let parsed = parse(raw, method);
+    validate(&parsed)
+}
+
+fn validate(p: &Parsed) -> bool {
+    if p.letters.is_empty() {
+        return false;
+    }
+    if p.letters.iter().any(|l| !l.base.is_ascii()) {
+        return false;
+    }
+    let vowel_idx: Vec<usize> = p
+        .letters
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| is_vowel(l.base))
+        .map(|(i, _)| i)
+        .collect();
+    let (first, last) = match (vowel_idx.first(), vowel_idx.last()) {
+        (Some(&a), Some(&b)) => (a, b),
+        _ => return false,
+    };
+    // Nguyên âm phải liền mạch (không có phụ âm chen giữa hai nguyên âm).
+    if !p.letters[first..=last].iter().all(|l| is_vowel(l.base)) {
+        return false;
+    }
+    let initial: String = p.letters[..first].iter().map(shaped_char).collect();
+    let final_: String = p.letters[last + 1..].iter().map(shaped_char).collect();
+    let vowel: String = p.letters[first..=last].iter().map(shaped_char).collect();
+    if !INITIALS.contains(&initial.as_str()) {
+        return false;
+    }
+    if !FINALS.contains(&final_.as_str()) {
+        return false;
+    }
+    if !VOWELS.contains(&vowel.as_str()) {
+        return false;
+    }
+    // Âm cuối tắc (c, ch, p, t) chỉ đi với dấu sắc/nặng.
+    if matches!(final_.as_str(), "c" | "ch" | "p" | "t") {
+        if let Some(t) = p.tone {
+            if !matches!(t, Tone::Sac | Tone::Nang) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 // ─────────────────────────── Session (máy trạng thái) ───────────────────────────
 
 /// Kết quả xử lý một phím.
@@ -469,15 +724,21 @@ pub enum Step {
 pub struct Session {
     method: Method,
     enabled: bool,
+    opts: Options,
     raw: String,
     emitted: String,
 }
 
 impl Session {
     pub fn new(method: Method) -> Session {
+        Session::with_options(method, Options::default())
+    }
+
+    pub fn with_options(method: Method, opts: Options) -> Session {
         Session {
             method,
             enabled: true,
+            opts,
             raw: String::new(),
             emitted: String::new(),
         }
@@ -485,6 +746,17 @@ impl Session {
 
     pub fn method(&self) -> Method {
         self.method
+    }
+
+    pub fn options(&self) -> Options {
+        self.opts
+    }
+
+    pub fn set_options(&mut self, opts: Options) {
+        if opts != self.opts {
+            self.opts = opts;
+            self.reset();
+        }
     }
 
     pub fn set_method(&mut self, m: Method) {
@@ -512,6 +784,16 @@ impl Session {
         self.emitted.clear();
     }
 
+    /// Tính chữ sẽ hiển thị cho bộ đệm thô hiện tại.
+    fn compute(&self) -> String {
+        if !self.opts.free_typing && !is_valid_word(&self.raw, self.method) {
+            // Tắt "gõ tự do": từ không hợp lệ được giữ nguyên như phím thô.
+            self.raw.clone()
+        } else {
+            transform_with(&self.raw, self.method, self.opts)
+        }
+    }
+
     /// Xử lý một phím ký tự.
     pub fn on_char(&mut self, c: char) -> Step {
         if !self.enabled || !c.is_ascii() || !c.is_ascii_alphanumeric() {
@@ -522,7 +804,7 @@ impl Session {
             self.reset();
         }
         self.raw.push(c);
-        let new_text = transform(&self.raw, self.method);
+        let new_text = self.compute();
         // Nếu kết quả đúng bằng "những gì đang có + phím vừa gõ" thì để OS tự gõ,
         // không cần can thiệp.
         let passthrough = {
@@ -562,7 +844,7 @@ impl Session {
             return Step::Pass;
         }
         let old = std::mem::take(&mut self.emitted);
-        let new = transform(&self.raw, self.method);
+        let new = self.compute();
         let step = diff(&old, &new);
         self.emitted = new;
         match step {

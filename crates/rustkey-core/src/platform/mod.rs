@@ -8,14 +8,14 @@
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
-pub use windows::{autostart_enabled, run_console, set_autostart, start_backend};
+pub use windows::{autostart_enabled, foreground_app, run_console, set_autostart, start_backend};
 
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{autostart_enabled, run_console, set_autostart, start_backend};
+pub use linux::{autostart_enabled, foreground_app, run_console, set_autostart, start_backend};
 
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{autostart_enabled, run_console, set_autostart, start_backend};
+pub use macos::{autostart_enabled, foreground_app, run_console, set_autostart, start_backend};
