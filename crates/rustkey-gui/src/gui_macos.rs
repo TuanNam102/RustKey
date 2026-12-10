@@ -284,7 +284,7 @@ fn refresh() {
     }
     drop(g);
 
-    // Tooltip cho icon trên thanh menu
+    // Chữ/tooltip cho icon trên thanh menu
     let status = match STATUS_ITEM.lock() {
         Ok(g) => *g,
         Err(p) => *p.into_inner(),
@@ -294,10 +294,16 @@ fn refresh() {
             let item = status as Id;
             let button = send0(item, "button");
             if !button.is_null() {
+                let title = if s.enabled { "V" } else { "E" };
+                send_void_id(button, "setTitle:", nsstring(title));
                 let tip = format!(
                     "RustKey · {} · {}",
                     s.method.name(),
-                    if s.enabled { "đang bật" } else { "đang tắt" }
+                    if s.enabled {
+                        "tiếng Việt (bật)"
+                    } else {
+                        "tiếng Anh (tắt)"
+                    }
                 );
                 send_void_id(button, "setToolTip:", nsstring(&tip));
             }
