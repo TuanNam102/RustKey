@@ -508,9 +508,20 @@ fn render_icon(size: usize, enabled: bool) -> Vec<u8> {
                     let d = sd_round_rect(px, py, inset, inset, n - inset, n - inset, radius);
                     if d <= 0.0 {
                         cov += 1.0;
-                        let d1 = dist_seg(px, py, n * 0.31, n * 0.29, n * 0.50, n * 0.72) - stroke;
-                        let d2 = dist_seg(px, py, n * 0.50, n * 0.72, n * 0.69, n * 0.29) - stroke;
-                        if d1.min(d2) <= 0.0 {
+                        let glyph_d = if enabled {
+                            // V
+                            let d1 = dist_seg(px, py, n * 0.31, n * 0.29, n * 0.50, n * 0.72) - stroke;
+                            let d2 = dist_seg(px, py, n * 0.50, n * 0.72, n * 0.69, n * 0.29) - stroke;
+                            d1.min(d2)
+                        } else {
+                            // E
+                            let d1 = dist_seg(px, py, n * 0.33, n * 0.28, n * 0.33, n * 0.72) - stroke;
+                            let d2 = dist_seg(px, py, n * 0.33, n * 0.28, n * 0.67, n * 0.28) - stroke;
+                            let d3 = dist_seg(px, py, n * 0.33, n * 0.50, n * 0.60, n * 0.50) - stroke;
+                            let d4 = dist_seg(px, py, n * 0.33, n * 0.72, n * 0.67, n * 0.72) - stroke;
+                            d1.min(d2).min(d3).min(d4)
+                        };
+                        if glyph_d <= 0.0 {
                             vcov += 1.0;
                         }
                     }
@@ -609,11 +620,11 @@ unsafe fn tray_data(u: &Ui, tip: &str) -> NOTIFYICONDATAW {
 
 fn tip_text(s: &Settings, sleeping: bool) -> String {
     if !s.enabled {
-        format!("RustKey · {} — đang TẮT", s.method.name())
+        format!("RustKey · E · {} — đang TẮT (tiếng Anh)", s.method.name())
     } else if sleeping {
-        format!("RustKey · {} — ngủ đông (game)", s.method.name())
+        format!("RustKey · V · {} — ngủ đông (game)", s.method.name())
     } else {
-        format!("RustKey · {} — đang BẬT", s.method.name())
+        format!("RustKey · V · {} — đang BẬT (tiếng Việt)", s.method.name())
     }
 }
 
@@ -1233,8 +1244,9 @@ unsafe fn build_ui(hwnd: HWND) -> Box<Ui> {
     });
 
     sync_controls(&mut ui);
-    SendMessageW(hwnd, WM_SETICON, 1, icon_on);
-    SendMessageW(hwnd, WM_SETICON, 0, icon_on);
+    let initial_icon = if s.enabled { icon_on } else { icon_off };
+    SendMessageW(hwnd, WM_SETICON, 1, initial_icon);
+    SendMessageW(hwnd, WM_SETICON, 0, initial_icon);
     ui
 }
 

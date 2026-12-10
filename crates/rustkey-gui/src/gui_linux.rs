@@ -406,8 +406,12 @@ impl Gui {
         self.text_at(self.font, 0x111111, 52, 201, "Khởi động cùng máy");
 
         // Trạng thái
-        let state = if s.enabled { "đang bật" } else { "đang tắt" };
-        let status = format!("Trạng thái: {} · Kiểu gõ {}", state, s.method.name());
+        let (icon, state) = if s.enabled {
+            ("V", "tiếng Việt (đang bật)")
+        } else {
+            ("E", "tiếng Anh (đang tắt)")
+        };
+        let status = format!("Trạng thái: {} · {} · Kiểu gõ {}", icon, state, s.method.name());
         self.text_at(self.font, 0x333333, 16, 240, &status);
 
         // Nút
@@ -426,6 +430,7 @@ fn inside(x: i32, y: i32, rx: i32, ry: i32, rw: i32, rh: i32) -> bool {
 
 unsafe fn handle_click(g: &mut Gui, x: i32, y: i32) {
     let s = settings::get();
+    let mut changed = true;
     if inside(x, y, 12, 10, 336, 28) {
         settings::update_and_save(|s| s.enabled = !s.enabled);
     } else if inside(x, y, 20, 60, 320, 32) {
@@ -442,8 +447,21 @@ unsafe fn handle_click(g: &mut Gui, x: i32, y: i32) {
         (g.x.UnmapWindow)(g.dpy, g.win);
         (g.x.Flush)(g.dpy);
         g.mapped = false;
+        changed = false;
     } else if inside(x, y, 16, 252, 96, 28) {
         std::process::exit(0);
+    } else {
+        changed = false;
+    }
+    if changed {
+        let s = settings::get();
+        let title = if s.enabled {
+            CString::new("RustKey — V (tiếng Việt)").unwrap()
+        } else {
+            CString::new("RustKey — E (tiếng Anh)").unwrap()
+        };
+        (g.x.StoreName)(g.dpy, g.win, title.as_ptr());
+        g.paint();
     }
     g.paint();
 }
@@ -477,7 +495,12 @@ pub fn run() {
             eprintln!("Không tạo được cửa sổ X11.");
             return;
         }
-        let title = CString::new("RustKey — Bộ gõ tiếng Việt").unwrap();
+        let s = settings::get();
+        let title = if s.enabled {
+            CString::new("RustKey — V (tiếng Việt)").unwrap()
+        } else {
+            CString::new("RustKey — E (tiếng Anh)").unwrap()
+        };
         (x.StoreName)(dpy, win, title.as_ptr());
         // ExposureMask | ButtonPressMask | StructureNotifyMask
         (x.SelectInput)(dpy, win, (1 << 15) | (1 << 2) | (1 << 17));
@@ -566,6 +589,13 @@ pub fn run() {
                 gui.mapped = true;
             }
             if flags != 0 {
+                let s = settings::get();
+                let title = if s.enabled {
+                    CString::new("RustKey — V (tiếng Việt)").unwrap()
+                } else {
+                    CString::new("RustKey — E (tiếng Anh)").unwrap()
+                };
+                (gui.x.StoreName)(gui.dpy, gui.win, title.as_ptr());
                 gui.paint();
             }
 
