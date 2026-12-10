@@ -2,7 +2,7 @@
 //!
 //! - Windows: icon dưới khay hệ thống + bảng cài đặt native (Win32)
 //! - Linux:   cửa sổ cài đặt X11 (ẩn xuống khay đồng hồ của desktop)
-//! - macOS:   icon trên thanh menu
+//! - macOS:   icon trên thanh menu + bảng cài đặt native (AppKit)
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 

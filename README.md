@@ -78,15 +78,13 @@ sudo usermod -aG input "$USER"   # rồi logout / login lại
 
 ## 4. macOS
 
-Chưa kèm binary sẵn (máy build là Linux, không link được cho Mac). Build trên máy Mac:
+Đã có sẵn file **`.dmg`** trong mục Releases (bản Apple Silicon và Intel). Tải về, mở `.dmg`, kéo **RustKey** vào `Applications` rồi chạy.
 
-```bash
-cargo build --release -p rustkey-gui     # ra target/release/rustkey
-```
+Nếu macOS chặn app không rõ nguồn gốc: chuột phải vào RustKey → **Open**, hoặc chạy `xattr -dr com.apple.quarantine /Applications/RustKey.app`.
 
-- Lần đầu chạy: System Settings → **Privacy & Security → Accessibility** → thêm `RustKey` (hoặc Terminal nếu chạy từ Terminal) rồi mở lại app.
-- App nằm trên **thanh menu** (chữ **V**), không chiếm Dock. Bấm vào là có menu: bật/tắt, Telex/VNI, ngủ đông khi chơi game, khởi động cùng macOS, thoát.
-- macOS hiện dùng **menu thanh trên** (chưa có bảng cài đặt dạng cửa sổ) — mọi thứ cần chỉnh đều nằm trong menu đó.
+- Lần đầu chạy: System Settings → **Privacy & Security → Accessibility** → thêm `RustKey` rồi mở lại app.
+- App nằm trên **thanh menu** (chữ **V**), không chiếm Dock. Bấm vào là có menu nhanh: bật/tắt, Telex/VNI, ngủ đông khi chơi game, khởi động cùng macOS, **Cài đặt…**, thoát.
+- **Cài đặt…** (`Ctrl+Alt+S`) mở bảng cài đặt native đầy đủ giống bản Windows: bảng mã, kiểu gõ, phím chuyển, đặt dấu thanh, gõ tự do, kiểm tra chính tả, tự sửa lỗi, Clipboard Unicode, thông báo, cảnh báo, gõ tắt + bảng gõ tắt, khởi động cùng macOS, ghi nhớ theo ứng dụng, giao diện Việt/Anh, ngủ đông game, Trợ giúp / Giới thiệu / Mặc định / Đóng / Thoát.
 - Cấu hình: `~/Library/Application Support/rustkey/config.ini`.
 
 ---
