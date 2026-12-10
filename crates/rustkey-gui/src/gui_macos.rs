@@ -13,7 +13,7 @@ use rustkey_core::settings::{self, Encoding, Method, Settings, SwitchKey, ToneSt
 type Id = *mut c_void;
 type Sel = *mut c_void;
 
-#[link(name = "objc", kind = "framework")]
+#[link(name = "objc")]
 extern "C" {
     fn objc_msgSend();
     fn sel_registerName(name: *const c_char) -> Sel;
