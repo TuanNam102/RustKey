@@ -7,15 +7,20 @@ Bản 1.1 này bỏ hẳn cửa sổ console: mở app là ra **bảng cài đ�
 
 ---
 
-## 1. Có gì trong gói này
+## 1. Tải về
+
+Vào mục **Releases** của repo và tải đúng gói cho máy bạn:
 
 | Thành phần | Mô tả |
 |---|---|
-| `rustkey.exe` | **App chính (bản có giao diện)** — Windows x64 |
-| `rustkey-linux-x64` | **App có giao diện** — Linux x64 (X11) |
-| `rustkey-windows-x64.exe` | Bản console (cho máy không cần giao diện, build từ `rustkey-console`) |
-| `rustkey-cli-windows-x64.exe` / `rustkey-cli-linux-x64` | CLI test engine: `echo "tieengs" \| rustkey-cli` |
-| `rustkey-1.1.0-src.zip` | Toàn bộ source Rust |
+| `RustKey.exe` | **App chính (bản có giao diện)** — Windows x64, chạy ngay không cần cài |
+| `RustKey-windows-x64.zip` | Gói Windows đầy đủ (GUI + console + CLI) |
+| `rustkey-console.exe` | Bản console cho Windows (không cần giao diện) |
+| `rustkey-cli.exe` | CLI test engine (Windows): `echo "tieengs" \| rustkey-cli` |
+| `RustKey-linux-x64.tar.gz` | App GUI + console + CLI cho Linux x64 (X11) |
+| `RustKey-macos-arm64.dmg` | **App macOS** cho Apple Silicon (M1/M2/M3…) |
+| `RustKey-macos-x64.dmg` | **App macOS** cho máy Intel |
+| `Source code (zip)` / `(tar.gz)` | Toàn bộ source Rust (GitHub tự tạo kèm mỗi release) |
 
 ### Giao diện có gì
 - Icon **dưới khay hệ thống** (Windows) / **thanh menu** (macOS) / **cửa sổ + phím tắt** (Linux).
@@ -43,7 +48,7 @@ Bản 1.1 này bỏ hẳn cửa sổ console: mở app là ra **bảng cài đ�
 
 ## 2. Windows
 
-1. Chạy `rustkey.exe` → bảng cài đặt hiện ra, icon **V** nằm ở khay hệ thống (góc phải, có thể phải bấm mũi tên `^` để thấy).
+1. Chạy `RustKey.exe` → bảng cài đặt hiện ra, icon **V** nằm ở khay hệ thống (góc phải, có thể phải bấm mũi tên `^` để thấy).
 2. Bấm **Ẩn xuống khay** (hoặc nút X) là cửa sổ ẩn đi, bộ gõ vẫn chạy.
 3. Mở Chrome / Word / Zalo gõ thử: `tieengs` → tiếng.
 
@@ -56,9 +61,13 @@ Lưu ý:
 
 ## 3. Linux (X11)
 
+Tải `RustKey-linux-x64.tar.gz`, giải nén rồi chạy:
+
 ```bash
-chmod +x rustkey-linux-x64
-sudo ./rustkey-linux-x64
+tar xzf RustKey-linux-x64.tar.gz
+cd RustKey-linux-x64
+chmod +x rustkey
+sudo ./rustkey
 ```
 
 Hoặc không muốn sudo, cài udev rule:
@@ -67,7 +76,7 @@ Hoặc không muốn sudo, cài udev rule:
 sudo cp packaging/60-rustkey.rules /etc/udev/rules.d/
 sudo udevadm control --reload-rules && sudo udevadm trigger
 sudo usermod -aG input "$USER"   # rồi logout / login lại
-./rustkey-linux-x64
+./rustkey
 ```
 
 - Cửa sổ cài đặt giống bản Windows. Bấm **Ẩn cửa sổ** để ẩn; mở lại bằng `Ctrl+Alt+S` (hoặc chạy lại app, nó sẽ hiện cửa sổ đang chạy).
