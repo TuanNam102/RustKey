@@ -1,7 +1,12 @@
 ﻿//! macOS: CGEventTap (chặn được phím) + CGEventKeyboardSetUnicodeString để gõ chữ Việt.
 //! Cần cấp quyền Accessibility cho app (System Settings → Privacy & Security → Accessibility).
 
-#![allow(non_snake_case, non_camel_case_types, clippy::missing_safety_doc)]
+#![allow(
+    non_snake_case,
+    non_camel_case_types,
+    non_upper_case_globals,
+    clippy::missing_safety_doc
+)]
 
 use std::sync::Mutex;
 use std::thread;
@@ -18,7 +23,11 @@ const CGEventTypeKeyUp: u32 = 11;
 const CGEventTypeFlagsChanged: u32 = 12;
 
 const KCG_KEYCODE: i64 = 9; // kCGKeyboardEventKeycode field
-const KCG_KEYBOARD_EVENT_AUTOREPEAT: i64 = 11; // kCGEventKeyboardEventAutorepeat
+const KCG_KEYBOARD_EVENT_AUTOREPEAT: i64 = 8; // kCGKeyboardEventAutorepeat field
+const KCG_EVENT_SOURCE_USER_DATA: i64 = 42; // kCGEventSourceUserData field
+
+/// Dấu đánh vào sự kiện do chính RustKey bơm ra, để tap bỏ qua (tránh vòng lặp).
+const RUSTKEY_EVENT_TAG: i64 = 0x5253_544B_4559; // "RSTKEY"
 
 const MASK_SHIFT: u64 = 0x0002_0000;
 const MASK_CONTROL: u64 = 0x0004_0000;
@@ -52,12 +61,11 @@ extern "C" {
     fn CGEventCreateKeyboardEvent(source: CFRef, virtual_key: u16, key_down: bool) -> CGEventRef;
     fn CGEventKeyboardSetUnicodeString(event: CGEventRef, length: usize, string: *const u16);
     fn CGEventPost(tap: u32, event: CGEventRef);
-    fn CGEventGetSourceType(event: CGEventRef) -> u32;
+    fn CGEventSetIntegerValueField(event: CGEventRef, field: i64, value: i64);
     fn CGMainDisplayID() -> u32;
     fn CGDisplayBounds(display: u32) -> CGRect;
     fn CGWindowListCopyWindowInfo(option: u32, relative_to_window: u32) -> CFRef;
     fn CGRectMakeWithDictionaryRepresentation(dict: CFRef, rect: *mut CGRect) -> bool;
-    fn CGEventSourceCreate(state_id: i32) -> CFRef;
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -158,11 +166,20 @@ fn keycode_to_char(kc: u16, shift: bool) -> Option<char> {
 
 // ─────────────────────────── bơm phím ───────────────────────────
 
+/// Đánh dấu sự kiện là do RustKey tạo ra.
+unsafe fn tag_event(event: CGEventRef) {
+    if !event.is_null() {
+        CGEventSetIntegerValueField(event, KCG_EVENT_SOURCE_USER_DATA, RUSTKEY_EVENT_TAG);
+    }
+}
+
 unsafe fn send_backspaces(n: usize) {
     for _ in 0..n {
         let down = CGEventCreateKeyboardEvent(std::ptr::null_mut(), VK_BACKSPACE, true);
+        tag_event(down);
         CGEventPost(KCG_HID_EVENT_TAP, down);
         let up = CGEventCreateKeyboardEvent(std::ptr::null_mut(), VK_BACKSPACE, false);
+        tag_event(up);
         CGEventPost(KCG_HID_EVENT_TAP, up);
         CFRelease(down);
         CFRelease(up);
@@ -175,9 +192,11 @@ unsafe fn send_text(text: &str) {
         let units: Vec<u16> = char_to_utf16(c, &mut buf);
         let down = CGEventCreateKeyboardEvent(std::ptr::null_mut(), 0, true);
         CGEventKeyboardSetUnicodeString(down, units.len(), units.as_ptr());
+        tag_event(down);
         CGEventPost(KCG_HID_EVENT_TAP, down);
         let up = CGEventCreateKeyboardEvent(std::ptr::null_mut(), 0, false);
         CGEventKeyboardSetUnicodeString(up, units.len(), units.as_ptr());
+        tag_event(up);
         CGEventPost(KCG_HID_EVENT_TAP, up);
         CFRelease(down);
         CFRelease(up);
@@ -205,9 +224,7 @@ unsafe extern "C" fn tap_callback(
     }
 
     // Bỏ qua sự kiện do chính RustKey bơm qua CGEventPost (tránh vòng lặp vô hạn).
-    // kCGEventSourceSystemGenerated = 1
-    let source_type = CGEventGetSourceType(event);
-    if source_type == 1 {
+    if CGEventGetIntegerValueField(event, KCG_EVENT_SOURCE_USER_DATA) == RUSTKEY_EVENT_TAG {
         return event;
     }
 

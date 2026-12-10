@@ -80,10 +80,10 @@ unsafe fn send_id_f64(recv: Id, name: &str, a: f64) -> Id {
     f(recv, sel(name), a)
 }
 
-unsafe fn send_id_sel_id_sel(recv: Id, name: &str, a: Sel, b: Id, c: Sel) -> Id {
-    let f: unsafe extern "C" fn(Id, Sel, Sel, Id, Sel) -> Id =
+unsafe fn send_init_menu_item(recv: Id, name: &str, title: Id, action: Sel, key: Id) -> Id {
+    let f: unsafe extern "C" fn(Id, Sel, Id, Sel, Id) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
-    f(recv, sel(name), a, b, c)
+    f(recv, sel(name), title, action, key)
 }
 
 unsafe fn send_timer(recv: Id, name: &str, interval: f64, target: Id, s: Sel) -> Id {
@@ -1382,12 +1382,12 @@ fn make_delegate() -> Id {
 
 fn add_item(menu: Id, title: &str, action: &str, key: &str, kind: Item, target: Id) {
     unsafe {
-        let item = send_id_sel_id_sel(
+        let item = send_init_menu_item(
             send0(class("NSMenuItem"), "alloc"),
             "initWithTitle:action:keyEquivalent:",
-            sel(action),
             nsstring(title),
-            sel(key),
+            sel(action),
+            nsstring(key),
         );
         send_void_id(item, "setTarget:", target);
         send_void_id(menu, "addItem:", item);
@@ -1432,10 +1432,10 @@ pub fn run() {
         );
         send_void_long(menu, "setAutoenablesItems:", 0);
 
-        add_item(menu, "Bật bộ gõ  (Ctrl+Alt+V)", "toggleEnabled:", "v", Item::Enabled, target);
+        add_item(menu, "Bật bộ gõ  (Ctrl+Alt+V)", "toggleEnabled:", "", Item::Enabled, target);
         add_item(menu, "Telex  (Ctrl+Alt+M)", "selectTelex:", "", Item::Telex, target);
         add_item(menu, "VNI", "selectVni:", "", Item::Vni, target);
-        add_item(menu, "Ngủ đông khi chơi game  (Ctrl+Alt+G)", "toggleSleep:", "g", Item::Sleep, target);
+        add_item(menu, "Ngủ đông khi chơi game  (Ctrl+Alt+G)", "toggleSleep:", "", Item::Sleep, target);
         add_item(menu, "Khởi động cùng macOS", "toggleAutostart:", "", Item::Autostart, target);
         add_item(menu, "Cài đặt…  (Ctrl+Alt+S)", "openSettings:", "", Item::OpenSettings, target);
         add_item(menu, "Thoát RustKey", "quitApp:", "q", Item::Quit, target);

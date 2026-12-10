@@ -77,7 +77,13 @@ jobs:
           </plist>
           EOF
           codesign --force --deep -s - "$APP" || true
-          hdiutil create -volname "RustKey" -srcfolder "$APP" -ov -format UDZO "dist/RustKey-${{ matrix.name }}.dmg"
+          STAGE="dmg-stage"
+          rm -rf "$STAGE"
+          mkdir -p "$STAGE"
+          cp -R "$APP" "$STAGE/"
+          ln -s /Applications "$STAGE/Applications"
+          hdiutil create -volname "RustKey" -srcfolder "$STAGE" -ov -format UDZO "dist/RustKey-${{ matrix.name }}.dmg"
+          rm -rf "$STAGE" "$APP"
 
       # Linux: tar.gz chứa cả 3 binary.
       - name: Package (Linux)
