@@ -131,4 +131,4 @@ crates/
 - Bảng phím đang map theo layout **US QWERTY**; layout khác (AZERTY, Telex trên bàn phím Nhật…) có thể lệch.
 - Gõ tắt / macro đã có: bật **Cho phép gõ tắt**, mở **Bảng gõ tắt…** để định nghĩa `tắt=nội dung` (ví dụ `vn=Việt Nam`); hoạt động cả khi tiếng Việt đang tắt nếu bật tuỳ chọn riêng.
 - Linux chỉ hỗ trợ **X11**; tray icon kiểu AppIndicator chưa có (phải dùng `Ctrl+Alt+S` để mở lại cửa sổ).
-- macOS mới ở mức **menu thanh trên**, chưa có cửa sổ cài đặt riêng.
+- macOS đã có bảng cài đặt native (AppKit) và đã có bản `.dmg` trong Releases, nhưng chưa được smoke-test trên máy Mac thật trong phiên làm việc này (chỉ mới kiểm tra build/link).
