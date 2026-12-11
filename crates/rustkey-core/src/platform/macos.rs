@@ -1,4 +1,4 @@
-﻿//! macOS: CGEventTap (chặn được phím) + CGEventKeyboardSetUnicodeString để gõ chữ Việt.
+//! macOS: CGEventTap (chặn được phím) + CGEventKeyboardSetUnicodeString để gõ chữ Việt.
 //! Cần cấp quyền Accessibility cho app (System Settings → Privacy & Security → Accessibility).
 
 #![allow(
@@ -217,7 +217,21 @@ unsafe extern "C" fn tap_callback(
     _user: *mut std::ffi::c_void,
 ) -> CGEventRef {
     if type_ == CGEventTypeFlagsChanged {
-        return event; // chỉ quan tâm nhấn/nhả phím chữ
+        let flags = CGEventGetFlags(event);
+        let shift = flags & MASK_SHIFT != 0;
+        let ctrl = flags & MASK_CONTROL != 0;
+        let alt = flags & MASK_ALTERNATE != 0;
+        let cmd = flags & MASK_COMMAND != 0;
+        if !cmd {
+            let mut guard = match RT.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            if let Some(rt) = guard.as_mut() {
+                rt.on_modifier(ctrl, shift, alt);
+            }
+        }
+        return event;
     }
     if type_ != CGEventTypeKeyDown {
         return event;

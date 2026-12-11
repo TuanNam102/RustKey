@@ -73,6 +73,8 @@ pub struct Runtime {
     macro_buf: String,
     /// Ứng dụng foreground lần trước (cấu hình theo ứng dụng).
     last_app: Option<String>,
+    /// Đang giữ Ctrl+Shift mà chưa gõ thêm phím nào (để chuyển V/E khi nhả).
+    ctrl_shift_armed: bool,
 }
 
 impl Default for Runtime {
@@ -93,6 +95,7 @@ impl Runtime {
             last_status: String::new(),
             macro_buf: String::new(),
             last_app: None,
+            ctrl_shift_armed: false,
         }
     }
 
@@ -268,8 +271,28 @@ impl Runtime {
         None
     }
 
+    /// Theo dõi tổ hợp phím bổ trợ (Ctrl+Shift) khi được chọn làm phím chuyển.
+    pub fn on_modifier(&mut self, ctrl: bool, shift: bool, alt: bool) {
+        if settings::get().switch_key != settings::SwitchKey::CtrlShift {
+            self.ctrl_shift_armed = false;
+            return;
+        }
+        if alt {
+            self.ctrl_shift_armed = false;
+            return;
+        }
+        if ctrl && shift {
+            self.ctrl_shift_armed = true;
+        } else if self.ctrl_shift_armed {
+            self.ctrl_shift_armed = false;
+            self.sync_app();
+            let _ = self.toggle_language();
+        }
+    }
+
     /// Xử lý một phím nhấn xuống.
     pub fn on_key(&mut self, ev: KeyEvent) -> Action {
+        self.ctrl_shift_armed = false;
         let ch = match ev.kind {
             KeyKind::Char(c) => Some(c),
             _ => None,
@@ -372,5 +395,33 @@ impl Runtime {
             s.encoding.name(),
             if s.auto_sleep { "có" } else { "không" }
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::SwitchKey;
+
+    #[test]
+    fn ctrl_shift_arms_and_disarms_on_regular_key() {
+        settings::update(|s| {
+            s.enabled = true;
+            s.switch_key = SwitchKey::CtrlShift;
+        });
+        let mut rt = Runtime::new();
+
+        rt.on_modifier(true, true, false);
+        assert!(rt.ctrl_shift_armed);
+
+        // Nếu gõ thêm phím khác (vd Ctrl+Shift+T) thì phải huỷ trạng thái armed.
+        rt.on_key(KeyEvent::ch('t', true, false, true));
+        assert!(!rt.ctrl_shift_armed);
+
+        // Nếu nhấn Alt khi đang armed thì cũng phải huỷ.
+        rt.on_modifier(true, true, false);
+        assert!(rt.ctrl_shift_armed);
+        rt.on_modifier(true, true, true);
+        assert!(!rt.ctrl_shift_armed);
     }
 }

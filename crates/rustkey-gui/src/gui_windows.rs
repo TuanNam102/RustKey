@@ -1,13 +1,16 @@
-//! RustKey GUI — bản Windows: icon dưới khay hệ thống + bảng cài đặt kiểu UniKey/EVKey.
+//! RustKey GUI — bản Windows: icon dưới khay hệ thống + bảng cài đặt kiểu UniKey 4.6.
 //!
 //! Toàn bộ dùng Win32 trực tiếp, không thư viện ngoài, không cửa sổ console.
 
 #![allow(non_snake_case, non_camel_case_types, clippy::missing_safety_doc)]
 
 use std::ffi::c_void;
+use std::sync::atomic::Ordering;
 use std::sync::Mutex;
+use std::time::Instant;
 
 use rustkey_core::platform;
+use rustkey_core::runtime::GAME_ACTIVE;
 use rustkey_core::settings::{self, Encoding, Method, Settings, SwitchKey, ToneStyle};
 
 // ─────────────────────────── kiểu Win32 ───────────────────────────
@@ -16,6 +19,7 @@ type HWND = isize;
 type HICON = isize;
 type HFONT = isize;
 type HBRUSH = isize;
+type HPEN = isize;
 type HMENU = isize;
 type HDC = isize;
 type HMODULE = isize;
@@ -30,6 +34,7 @@ struct POINT {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct RECT {
     left: i32,
     top: i32,
@@ -117,41 +122,90 @@ struct BITMAPINFO {
     bmi_colors: [u32; 1],
 }
 
+#[repr(C)]
+struct DRAWITEMSTRUCT {
+    ctl_type: u32,
+    ctl_id: u32,
+    item_id: u32,
+    item_action: u32,
+    item_state: u32,
+    hwnd_item: HWND,
+    hdc: HDC,
+    rc_item: RECT,
+    item_data: usize,
+}
+
+#[repr(C)]
+struct PAINTSTRUCT {
+    hdc: HDC,
+    f_erase: i32,
+    rc_paint: RECT,
+    f_restore: i32,
+    f_inc_update: i32,
+    reserved: [u8; 32],
+}
+
 // ─────────────────────────── hằng số ───────────────────────────
 
 const WM_DESTROY: u32 = 0x0002;
-const WM_CLOSE: u32 = 0x0010;
 const WM_PAINT: u32 = 0x000F;
+const WM_CLOSE: u32 = 0x0010;
 const WM_ERASEBKGND: u32 = 0x0014;
+const WM_SETCURSOR: u32 = 0x0020;
+const WM_DRAWITEM: u32 = 0x002B;
+const WM_SETFONT: u32 = 0x0030;
+const WM_SETICON: u32 = 0x0080;
 const WM_COMMAND: u32 = 0x0111;
 const WM_TIMER: u32 = 0x0113;
+const WM_CTLCOLORSTATIC: u32 = 0x0138;
 const WM_APP: u32 = 0x8000;
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_SHOW_WINDOW: u32 = WM_APP + 2;
-const WM_CTLCOLORSTATIC: u32 = 0x0138;
-const WM_SETICON: u32 = 0x0080;
 
 const WS_OVERLAPPED: u32 = 0x0000_0000;
 const WS_CAPTION: u32 = 0x00C0_0000;
 const WS_SYSMENU: u32 = 0x0008_0000;
 const WS_MINIMIZEBOX: u32 = 0x0002_0000;
+const WS_GROUP: u32 = 0x0002_0000;
+const WS_TABSTOP: u32 = 0x0001_0000;
 const WS_CHILD: u32 = 0x4000_0000;
 const WS_VISIBLE: u32 = 0x1000_0000;
-const WS_TABSTOP: u32 = 0x0001_0000;
-const WS_EX_TOOLWINDOW: u32 = 0x0000_0080;
+const WS_VSCROLL: u32 = 0x0020_0000;
+const WS_BORDER: u32 = 0x0080_0000;
+const WS_EX_APPWINDOW: u32 = 0x0004_0000;
 
 const BS_PUSHBUTTON: u32 = 0x0000;
 const BS_AUTOCHECKBOX: u32 = 0x0003;
 const BS_GROUPBOX: u32 = 0x0007;
+const BS_AUTORADIOBUTTON: u32 = 0x0009;
+const BS_OWNERDRAW: u32 = 0x000B;
 const SS_LEFT: u32 = 0x0000;
+const SS_NOTIFY: u32 = 0x0100;
 
 const SW_HIDE: i32 = 0;
 const SW_SHOW: i32 = 5;
 const SW_RESTORE: i32 = 9;
+const SWP_NOMOVE: u32 = 0x0002;
+const SWP_NOZORDER: u32 = 0x0004;
 
+const BM_GETCHECK: u32 = 0x00F0;
 const BM_SETCHECK: u32 = 0x00F1;
 const BST_CHECKED: usize = 1;
 const BST_UNCHECKED: usize = 0;
+
+const CBS_DROPDOWNLIST: u32 = 0x0000_0003;
+const CB_ADDSTRING: u32 = 0x0143;
+const CB_GETCURSEL: u32 = 0x0147;
+const CB_RESETCONTENT: u32 = 0x014B;
+const CB_SETCURSEL: u32 = 0x014E;
+
+const ES_MULTILINE: u32 = 0x0004;
+const ES_AUTOVSCROLL: u32 = 0x0040;
+const ES_AUTOHSCROLL: u32 = 0x0080;
+const ES_WANTRETURN: u32 = 0x1000;
+
+const WM_GETTEXT: u32 = 0x000D;
+const WM_GETTEXTLENGTH: u32 = 0x000E;
 
 const TPM_RIGHTBUTTON: u32 = 0x0002;
 const TPM_RETURNCMD: u32 = 0x0100;
@@ -162,6 +216,8 @@ const MF_CHECKED: u32 = 0x0008;
 const NIF_MESSAGE: u32 = 0x01;
 const NIF_ICON: u32 = 0x02;
 const NIF_TIP: u32 = 0x04;
+const NIF_INFO: u32 = 0x10;
+const NIIF_INFO: u32 = 0x01;
 const NIM_ADD: u32 = 0;
 const NIM_MODIFY: u32 = 1;
 const NIM_DELETE: u32 = 2;
@@ -172,12 +228,25 @@ const DEFAULT_CHARSET: u32 = 1;
 const CLEARTYPE_QUALITY: u32 = 5;
 const FW_NORMAL: i32 = 400;
 const FW_BOLD: i32 = 700;
+const MB_ICONINFORMATION: u32 = 0x0000_0040;
+const CF_UNICODETEXT: u32 = 13;
+const GMEM_MOVEABLE: u32 = 0x0002;
 
-// Kích thước vùng nội dung của bảng cài đặt (đơn vị 96 DPI, sẽ được scale).
-const CLIENT_W: i32 = 520;
-const CLIENT_H: i32 = 424;
+const ODS_SELECTED: u32 = 0x0001;
+const ODS_FOCUS: u32 = 0x0010;
+const DT_SINGLELINE: u32 = 0x0020;
+const DT_VCENTER: u32 = 0x0004;
+const DT_LEFT: u32 = 0x0000;
+const DI_NORMAL: u32 = 0x0003;
 
-// Màu thương hiệu (RGB)
+// Kích thước vùng nội dung (96 DPI, sẽ được scale theo DPI màn hình).
+const CLIENT_W: i32 = 516;
+const CLIENT_H_EXPANDED: i32 = 492;
+const CLIENT_H_COLLAPSED: i32 = 192;
+
+const REPO_URL: &str = "https://github.com/TuanNam102/RustKey";
+
+// Màu thương hiệu (RGB) cho icon khay hệ thống V/E
 const BRAND_R: u8 = 0xF2;
 const BRAND_G: u8 = 0x50;
 const BRAND_B: u8 = 0x2C;
@@ -185,22 +254,28 @@ const BRAND2_R: u8 = 0xC8;
 const BRAND2_G: u8 = 0x1E;
 const BRAND2_B: u8 = 0x3C;
 
-// ID điều khiển — nhóm "Bộ gõ"
-const ID_CHK_ENABLED: usize = 1000;
+// ID điều khiển — nhóm "Điều khiển"
 const ID_CMB_ENCODING: usize = 1001;
 const ID_CMB_METHOD: usize = 1002;
-const ID_CMB_SWITCH: usize = 1003;
-const ID_CMB_TONE: usize = 1004;
+const ID_BTN_METHOD_OPTS: usize = 1003;
+const ID_RAD_CTRL_SHIFT: usize = 1004;
+const ID_RAD_ALT_Z: usize = 1005;
 
-// Nhóm "Tuỳ chọn khác"
+// Nút bên phải nhóm Điều khiển
+const ID_BTN_CLOSE: usize = 1006;
+const ID_BTN_EXIT: usize = 1007;
+const ID_BTN_COLLAPSE: usize = 1008;
+
+// Nhóm "Tùy chọn khác"
 const ID_CHK_FREE: usize = 1010;
-const ID_CHK_SPELL: usize = 1011;
-const ID_CHK_AUTOCORRECT: usize = 1012;
-const ID_CHK_CLIPBOARD: usize = 1013;
-const ID_CHK_NOTIFY: usize = 1014;
-const ID_CHK_WARN: usize = 1015;
+const ID_CHK_TONE_MODERN: usize = 1011;
+const ID_CHK_CLIPBOARD: usize = 1012;
+const ID_CHK_SPELL: usize = 1013;
+const ID_CHK_AUTOCORRECT: usize = 1014;
+const ID_CHK_NOTIFY: usize = 1015;
+const ID_CHK_WARN: usize = 1016;
 
-// Nhóm "Gõ tắt"
+// Nhóm "Tùy chọn gõ tắt"
 const ID_CHK_SHORTCUTS: usize = 1020;
 const ID_CHK_SHORTCUTS_OFF: usize = 1021;
 const ID_BTN_SHORTCUTS: usize = 1022;
@@ -212,13 +287,11 @@ const ID_CHK_PERAPP: usize = 1032;
 const ID_CHK_VI: usize = 1033;
 const ID_CHK_SLEEP: usize = 1034;
 
-// Nút dưới cùng
+// Thanh dưới cùng
 const ID_BTN_HELP: usize = 1040;
 const ID_BTN_ABOUT: usize = 1041;
 const ID_BTN_DEFAULTS: usize = 1042;
-const ID_BTN_MIN: usize = 1043;
-const ID_BTN_CLOSE: usize = 1044;
-const ID_BTN_EXIT: usize = 1045;
+const ID_LNK_HOME: usize = 1043;
 
 // Hộp thoại bảng gõ tắt
 const ID_EDIT_SHORTCUTS: usize = 1050;
@@ -235,29 +308,7 @@ const CMD_AUTOSTART: usize = 6;
 const CMD_QUIT: usize = 7;
 const CMD_CLIPBOARD: usize = 8;
 
-const WS_VSCROLL: u32 = 0x0020_0000;
-const WS_BORDER: u32 = 0x0080_0000;
-const CBS_DROPDOWNLIST: u32 = 0x0000_0003;
-const CB_ADDSTRING: u32 = 0x0143;
-const CB_SETCURSEL: u32 = 0x014E;
-const CB_GETCURSEL: u32 = 0x0147;
-const CB_RESETCONTENT: u32 = 0x014B;
-const BM_GETCHECK: u32 = 0x00F0;
-const ES_MULTILINE: u32 = 0x0004;
-const ES_AUTOVSCROLL: u32 = 0x0040;
-const ES_AUTOHSCROLL: u32 = 0x0080;
-const ES_WANTRETURN: u32 = 0x1000;
-const SW_MINIMIZE: i32 = 6;
-const WM_GETTEXT: u32 = 0x000D;
-const WM_GETTEXTLENGTH: u32 = 0x000E;
-const MB_ICONINFORMATION: u32 = 0x0000_0040;
-
-const NIF_INFO: u32 = 0x10;
-const NIIF_INFO: u32 = 0x1;
-const CF_UNICODETEXT: u32 = 13;
-const GMEM_MOVEABLE: u32 = 0x0002;
-
-// ─────────────────────────── API ───────────────────────────
+// ─────────────────────────── Win32 FFI ───────────────────────────
 
 #[link(name = "user32")]
 extern "system" {
@@ -284,19 +335,25 @@ extern "system" {
     fn PostMessageW(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> i32;
     fn SendMessageW(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize;
     fn ShowWindow(hwnd: HWND, cmd: i32) -> i32;
-    fn IsWindowVisible(hwnd: HWND) -> i32;
     fn SetForegroundWindow(hwnd: HWND) -> i32;
     fn SetWindowTextW(hwnd: HWND, text: *const u16) -> i32;
+    fn GetWindowTextLengthW(hwnd: HWND) -> i32;
+    fn GetWindowTextW(hwnd: HWND, buf: *mut u16, max: i32) -> i32;
     fn GetClientRect(hwnd: HWND, rect: *mut RECT) -> i32;
     fn AdjustWindowRect(rect: *mut RECT, style: u32, menu: i32) -> i32;
+    fn SetWindowPos(hwnd: HWND, after: HWND, x: i32, y: i32, cx: i32, cy: i32, flags: u32) -> i32;
+    fn InvalidateRect(hwnd: HWND, rect: *const RECT, erase: i32) -> i32;
     fn SetTimer(hwnd: HWND, id: usize, ms: u32, func: *const c_void) -> usize;
     fn DestroyWindow(hwnd: HWND) -> i32;
     fn LoadCursorW(instance: HMODULE, name: *const u16) -> HCURSOR;
+    fn SetCursor(cursor: HCURSOR) -> HCURSOR;
     fn GetDC(hwnd: HWND) -> HDC;
     fn ReleaseDC(hwnd: HWND, dc: HDC) -> i32;
     fn BeginPaint(hwnd: HWND, ps: *mut PAINTSTRUCT) -> HDC;
     fn EndPaint(hwnd: HWND, ps: *const PAINTSTRUCT) -> i32;
     fn FillRect(dc: HDC, rect: *const RECT, brush: HBRUSH) -> i32;
+    fn DrawFocusRect(dc: HDC, rect: *const RECT) -> i32;
+    fn DrawTextW(dc: HDC, text: *const u16, count: i32, rect: *mut RECT, format: u32) -> i32;
     fn GetSysColorBrush(index: i32) -> HBRUSH;
     fn GetCursorPos(pt: *mut POINT) -> i32;
     fn CreatePopupMenu() -> HMENU;
@@ -307,7 +364,10 @@ extern "system" {
     fn FindWindowW(class_name: *const u16, window_name: *const u16) -> HWND;
     fn LoadIconW(instance: HMODULE, name: *const u16) -> HICON;
     fn CreateIconIndirect(info: *const ICONINFO) -> HICON;
+    fn DrawIconEx(dc: HDC, x: i32, y: i32, icon: HICON, w: i32, h: i32, step: u32, brush: HBRUSH, flags: u32) -> i32;
+    fn DestroyIcon(icon: HICON) -> i32;
     fn MessageBoxW(hwnd: HWND, text: *const u16, caption: *const u16, flags: u32) -> i32;
+    fn MessageBeep(kind: u32) -> i32;
     fn SetFocus(hwnd: HWND) -> HWND;
     fn EnableWindow(hwnd: HWND, enable: i32) -> i32;
     fn OpenClipboard(hwnd: HWND) -> i32;
@@ -322,6 +382,7 @@ extern "system" {
 #[link(name = "gdi32")]
 extern "system" {
     fn SetBkMode(dc: HDC, mode: i32) -> i32;
+    fn SetTextColor(dc: HDC, color: u32) -> u32;
     fn CreateFontW(
         height: i32,
         width: i32,
@@ -338,6 +399,10 @@ extern "system" {
         pitch: u32,
         face: *const u16,
     ) -> HFONT;
+    fn CreateSolidBrush(color: u32) -> HBRUSH;
+    fn CreatePen(style: i32, width: i32, color: u32) -> HPEN;
+    fn SelectObject(dc: HDC, obj: isize) -> isize;
+    fn RoundRect(dc: HDC, l: i32, t: i32, r: i32, b: i32, w: i32, h: i32) -> i32;
     fn DeleteObject(obj: isize) -> i32;
     fn GetDeviceCaps(dc: HDC, index: i32) -> i32;
     fn CreateCompatibleDC(dc: HDC) -> HDC;
@@ -349,6 +414,7 @@ extern "system" {
 #[link(name = "shell32")]
 extern "system" {
     fn Shell_NotifyIconW(message: u32, data: *const NOTIFYICONDATAW) -> i32;
+    fn ShellExecuteW(hwnd: HWND, op: *const u16, file: *const u16, params: *const u16, dir: *const u16, show: i32) -> isize;
 }
 
 #[link(name = "kernel32")]
@@ -365,47 +431,70 @@ extern "system" {
 
 const ERROR_ALREADY_EXISTS: u32 = 183;
 
-#[repr(C)]
-struct PAINTSTRUCT {
-    hdc: HDC,
-    f_erase: i32,
-    rc_paint: RECT,
-    f_restore: i32,
-    f_inc_update: i32,
-    reserved: [u8; 32],
-}
-
 // ─────────────────────────── tiện ích ───────────────────────────
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+fn log_ui(msg: &str) {
+    use std::io::Write;
+    let dir = settings::config_dir();
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("ui.log"))
+    {
+        let _ = writeln!(f, "{msg}");
+    }
+}
+
+#[derive(Clone, Copy)]
+enum GlyphKind {
+    CloseCheck,
+    ExitDoor,
+    ArrowUp,
+    ArrowDown,
+    BookHelp,
+    InfoCircle,
+    ResetCycle,
+}
+
 struct Ui {
     hwnd: HWND,
+    dpi: i32,
+    collapsed: bool,
 
-    // Nhóm "Bộ gõ"
-    grp_controls: HWND,
-    chk_enabled: HWND,
+    // Nhóm "Điều khiển"
+    grp_control: HWND,
     lbl_encoding: HWND,
-    lbl_method: HWND,
-    lbl_switch: HWND,
     cmb_encoding: HWND,
+    lbl_method: HWND,
     cmb_method: HWND,
-    cmb_switch: HWND,
+    _btn_method_opts: HWND,
+    lbl_switch: HWND,
+    rad_ctrl_shift: HWND,
+    rad_alt_z: HWND,
 
-    // Nhóm "Tuỳ chọn khác"
+    // Nút bên phải nhóm Điều khiển
+    btn_close: HWND,
+    btn_exit: HWND,
+    btn_collapse: HWND,
+
+    // Nhóm "Tùy chọn khác"
     grp_other: HWND,
-    lbl_tone: HWND,
-    cmb_tone: HWND,
     chk_free: HWND,
+    chk_tone_modern: HWND,
+    chk_clipboard: HWND,
     chk_spell: HWND,
     chk_autocorrect: HWND,
-    chk_clipboard: HWND,
     chk_notify: HWND,
     chk_warn: HWND,
 
-    // Nhóm "Gõ tắt"
+    // Nhóm "Tùy chọn gõ tắt"
     grp_shortcuts: HWND,
     chk_shortcuts: HWND,
     chk_shortcuts_off: HWND,
@@ -418,22 +507,30 @@ struct Ui {
     chk_perapp: HWND,
     chk_vi: HWND,
     chk_sleep: HWND,
-    lbl_note: HWND,
 
-    // Nút
+    // Thanh dưới cùng
     btn_help: HWND,
     btn_about: HWND,
     btn_defaults: HWND,
-    btn_min: HWND,
-    btn_close: HWND,
-    btn_exit: HWND,
+    lnk_home: HWND,
 
+    // Tài nguyên icon & font
+    font: HFONT,
+    font_link: HFONT,
     icon_on: HICON,
     icon_off: HICON,
+    gly_close: HICON,
+    gly_exit: HICON,
+    gly_up: HICON,
+    gly_down: HICON,
+    gly_help: HICON,
+    gly_about: HICON,
+    gly_reset: HICON,
+
     current_icon_on: bool,
     tray_added: bool,
     quitting: bool,
-    /// Số thứ tự clipboard lần trước (để tự chuẩn hoá khi bật tuỳ chọn).
+    last_tray_click: Option<Instant>,
     clip_seq: u32,
 }
 
@@ -466,7 +563,7 @@ fn class_name() -> Vec<u16> {
     wide("RustKeyGuiWindow")
 }
 
-// ─────────────────────────── icon tự vẽ ───────────────────────────
+// ─────────────────────────── icon tự vẽ (RGBA → HICON) ───────────────────────────
 
 fn sd_round_rect(px: f32, py: f32, x0: f32, y0: f32, x1: f32, y1: f32, r: f32) -> f32 {
     let cx = (x0 + x1) * 0.5;
@@ -489,8 +586,7 @@ fn dist_seg(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
     (dx * dx + dy * dy).sqrt()
 }
 
-/// Vẽ icon "V" nền đỏ gradient, viền bo góc — trả về RGBA (thẳng hàng B,G,R,A).
-fn render_icon(size: usize, enabled: bool) -> Vec<u8> {
+fn render_tray_icon(size: usize, enabled: bool) -> Vec<u8> {
     let n = size as f32;
     let mut out = vec![0u8; size * size * 4];
     let inset = n * 0.045;
@@ -509,12 +605,10 @@ fn render_icon(size: usize, enabled: bool) -> Vec<u8> {
                     if d <= 0.0 {
                         cov += 1.0;
                         let glyph_d = if enabled {
-                            // V
                             let d1 = dist_seg(px, py, n * 0.31, n * 0.29, n * 0.50, n * 0.72) - stroke;
                             let d2 = dist_seg(px, py, n * 0.50, n * 0.72, n * 0.69, n * 0.29) - stroke;
                             d1.min(d2)
                         } else {
-                            // E
                             let d1 = dist_seg(px, py, n * 0.33, n * 0.28, n * 0.33, n * 0.72) - stroke;
                             let d2 = dist_seg(px, py, n * 0.33, n * 0.28, n * 0.67, n * 0.28) - stroke;
                             let d3 = dist_seg(px, py, n * 0.33, n * 0.50, n * 0.60, n * 0.50) - stroke;
@@ -554,10 +648,123 @@ fn render_icon(size: usize, enabled: bool) -> Vec<u8> {
     out
 }
 
-unsafe fn make_icon(px: i32, enabled: bool) -> HICON {
-    let size = px as usize;
-    let pixels = render_icon(size, enabled);
+fn render_glyph(size: usize, kind: GlyphKind) -> Vec<u8> {
+    let n = size as f32;
+    let mut out = vec![0u8; size * size * 4];
+    const SS: i32 = 4;
+    for y in 0..size {
+        for x in 0..size {
+            let mut sum_r = 0.0f32;
+            let mut sum_g = 0.0f32;
+            let mut sum_b = 0.0f32;
+            let mut sum_a = 0.0f32;
+            for sy in 0..SS {
+                for sx in 0..SS {
+                    let u = (x as f32 + (sx as f32 + 0.5) / SS as f32) / n;
+                    let v = (y as f32 + (sy as f32 + 0.5) / SS as f32) / n;
+                    let sample: Option<(u8, u8, u8)> = match kind {
+                        GlyphKind::CloseCheck => {
+                            let d1 = dist_seg(u, v, 0.18, 0.54, 0.40, 0.76);
+                            let d2 = dist_seg(u, v, 0.40, 0.76, 0.84, 0.24);
+                            if d1.min(d2) <= 0.10 {
+                                Some((124, 196, 48))
+                            } else {
+                                None
+                            }
+                        }
+                        GlyphKind::ExitDoor => {
+                            let frame = sd_round_rect(u, v, 0.16, 0.14, 0.62, 0.86, 0.06);
+                            let inner = sd_round_rect(u, v, 0.25, 0.23, 0.53, 0.77, 0.03);
+                            let arrow = dist_seg(u, v, 0.44, 0.50, 0.86, 0.50)
+                                .min(dist_seg(u, v, 0.70, 0.34, 0.86, 0.50))
+                                .min(dist_seg(u, v, 0.70, 0.66, 0.86, 0.50));
+                            if arrow <= 0.075 || (frame <= 0.0 && inner > 0.0) {
+                                Some((208, 60, 60))
+                            } else {
+                                None
+                            }
+                        }
+                        GlyphKind::ArrowUp => {
+                            let stem = (u - 0.50).abs() <= 0.10 && v >= 0.42 && v <= 0.84;
+                            let head = v >= 0.16 && v <= 0.48 && (u - 0.50).abs() <= (v - 0.14) * 1.1;
+                            if stem || head {
+                                Some((38, 152, 224))
+                            } else {
+                                None
+                            }
+                        }
+                        GlyphKind::ArrowDown => {
+                            let stem = (u - 0.50).abs() <= 0.10 && v >= 0.16 && v <= 0.58;
+                            let head = v >= 0.52 && v <= 0.84 && (u - 0.50).abs() <= (0.86 - v) * 1.1;
+                            if stem || head {
+                                Some((38, 152, 224))
+                            } else {
+                                None
+                            }
+                        }
+                        GlyphKind::BookHelp => {
+                            let left = sd_round_rect(u, v, 0.12, 0.22, 0.48, 0.78, 0.05) <= 0.0;
+                            let right = sd_round_rect(u, v, 0.52, 0.22, 0.88, 0.78, 0.05) <= 0.0;
+                            let spine = (u - 0.50).abs() <= 0.04 && v >= 0.26 && v <= 0.82;
+                            if left || right || spine {
+                                Some((198, 66, 78))
+                            } else {
+                                None
+                            }
+                        }
+                        GlyphKind::InfoCircle => {
+                            let dx = u - 0.50;
+                            let dy = v - 0.50;
+                            let dist = (dx * dx + dy * dy).sqrt();
+                            if dist <= 0.40 {
+                                let dot = (u - 0.50).abs() <= 0.065 && (v - 0.30).abs() <= 0.065;
+                                let bar = (u - 0.50).abs() <= 0.065 && v >= 0.44 && v <= 0.74;
+                                if dot || bar {
+                                    Some((255, 255, 255))
+                                } else {
+                                    Some((32, 150, 232))
+                                }
+                            } else {
+                                None
+                            }
+                        }
+                        GlyphKind::ResetCycle => {
+                            let dx = u - 0.50;
+                            let dy = v - 0.50;
+                            let dist = (dx * dx + dy * dy).sqrt();
+                            let ring = dist >= 0.22 && dist <= 0.38 && !(u > 0.50 && v < 0.44);
+                            let head = dist_seg(u, v, 0.50, 0.16, 0.68, 0.30) <= 0.07
+                                || dist_seg(u, v, 0.68, 0.30, 0.50, 0.42) <= 0.07;
+                            if ring || head {
+                                Some((92, 96, 102))
+                            } else {
+                                None
+                            }
+                        }
+                    };
+                    if let Some((r, g, b)) = sample {
+                        sum_r += r as f32;
+                        sum_g += g as f32;
+                        sum_b += b as f32;
+                        sum_a += 1.0;
+                    }
+                }
+            }
+            let total = (SS * SS) as f32;
+            let i = (y * size + x) * 4;
+            if sum_a > 0.0 {
+                let a = sum_a / total;
+                out[i] = (sum_b / sum_a) as u8;
+                out[i + 1] = (sum_g / sum_a) as u8;
+                out[i + 2] = (sum_r / sum_a) as u8;
+                out[i + 3] = (a * 255.0) as u8;
+            }
+        }
+    }
+    out
+}
 
+unsafe fn pixels_to_hicon(px: i32, pixels: &[u8]) -> HICON {
     let bmi = BITMAPINFO {
         bmi_header: BITMAPINFOHEADER {
             bi_size: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -603,6 +810,16 @@ unsafe fn make_icon(px: i32, enabled: bool) -> HICON {
     icon
 }
 
+unsafe fn make_tray_icon(px: i32, enabled: bool) -> HICON {
+    let pixels = render_tray_icon(px as usize, enabled);
+    pixels_to_hicon(px, &pixels)
+}
+
+unsafe fn make_glyph_icon(px: i32, kind: GlyphKind) -> HICON {
+    let pixels = render_glyph(px as usize, kind);
+    pixels_to_hicon(px, &pixels)
+}
+
 // ─────────────────────────── khay hệ thống ───────────────────────────
 
 unsafe fn tray_data(u: &Ui, tip: &str) -> NOTIFYICONDATAW {
@@ -634,7 +851,8 @@ unsafe fn add_tray(u: &mut Ui) {
     }
     let s = settings::get();
     u.current_icon_on = s.enabled;
-    let d = tray_data(u, &tip_text(&s, false));
+    let sleeping = s.auto_sleep && GAME_ACTIVE.load(Ordering::Relaxed);
+    let d = tray_data(u, &tip_text(&s, sleeping));
     if Shell_NotifyIconW(NIM_ADD, &d) != 0 {
         u.tray_added = true;
     }
@@ -649,8 +867,10 @@ unsafe fn refresh_tray(u: &mut Ui) {
     if on != u.current_icon_on {
         u.current_icon_on = on;
         SendMessageW(u.hwnd, WM_SETICON, 1, if on { u.icon_on } else { u.icon_off });
+        SendMessageW(u.hwnd, WM_SETICON, 0, if on { u.icon_on } else { u.icon_off });
     }
-    let tip = tip_text(&s, false);
+    let sleeping = s.auto_sleep && GAME_ACTIVE.load(Ordering::Relaxed);
+    let tip = tip_text(&s, sleeping);
     let d = tray_data(u, &tip);
     let d = NOTIFYICONDATAW {
         u_flags: NIF_ICON | NIF_TIP,
@@ -659,9 +879,9 @@ unsafe fn refresh_tray(u: &mut Ui) {
     Shell_NotifyIconW(NIM_MODIFY, &d);
 }
 
-// ─────────────────────────── bảng cài đặt ───────────────────────────
+// ─────────────────────────── điều khiển & bố cục ───────────────────────────
 
-unsafe fn make_font(dpi: i32, pt: i32, bold: bool) -> HFONT {
+unsafe fn make_font(dpi: i32, pt: i32, bold: bool, underline: bool) -> HFONT {
     let height = -(pt * dpi) / 72;
     let face = wide("Segoe UI");
     CreateFontW(
@@ -671,7 +891,7 @@ unsafe fn make_font(dpi: i32, pt: i32, bold: bool) -> HFONT {
         0,
         if bold { FW_BOLD } else { FW_NORMAL },
         0,
-        0,
+        if underline { 1 } else { 0 },
         0,
         DEFAULT_CHARSET,
         0,
@@ -711,7 +931,7 @@ unsafe fn add_control(
         std::ptr::null_mut(),
     );
     if font != 0 {
-        SendMessageW(hwnd, 0x0030 /* WM_SETFONT */, font as usize, 1);
+        SendMessageW(hwnd, WM_SETFONT, font as usize, 1);
     }
     hwnd
 }
@@ -772,299 +992,201 @@ fn encoding_label(e: Encoding, vi: bool) -> &'static str {
     }
 }
 
-fn tone_label(style: ToneStyle, vi: bool) -> &'static str {
-    match style {
-        ToneStyle::Traditional => t(vi, "Cổ điển", "Traditional"),
-        ToneStyle::Modern => t(vi, "Kiểu mới", "Modern"),
-    }
-}
-
-unsafe fn build_ui(hwnd: HWND) -> Box<Ui> {
-    let screen = GetDC(0);
-    let dpi = GetDeviceCaps(screen, 88 /* LOGPIXELSX */).max(96);
-    ReleaseDC(0, screen);
+unsafe fn build_ui(hwnd: HWND, dpi: i32) -> Box<Ui> {
     let sc = |v: i32| (v * dpi + 48) / 96;
+    let font = make_font(dpi, 9, false, false);
+    let font_link = make_font(dpi, 9, false, true);
+    let icon_px = sc(32);
+    let glyph_px = sc(16);
 
-    let font = make_font(dpi, 9, false);
-    let font_bold = make_font(dpi, 9, true);
-    let icon_on = make_icon(sc(32), true);
-    let icon_off = make_icon(sc(32), false);
     let s = settings::get();
     let vi = s.vietnamese_ui;
 
-    let add = |class: &str,
-               text: &str,
-               style: u32,
-               x: i32,
-               y: i32,
-               w: i32,
-               h: i32,
-               id: usize,
-               f: HFONT|
-     -> HWND {
+    let add = |class: &str, text: &str, style: u32, x: i32, y: i32, w: i32, h: i32, id: usize, f: HFONT| -> HWND {
         unsafe { add_control(hwnd, class, text, style, sc(x), sc(y), sc(w), sc(h), id, f) }
     };
 
-    // ── Cột trái: Bộ gõ ────────────────────────────────────────────────
-    let grp_controls = add(
-        "BUTTON",
-        t(vi, "Bộ gõ", "Input"),
-        BS_GROUPBOX,
-        12,
-        12,
-        244,
-        148,
-        0,
-        font_bold,
-    );
-    let chk_enabled = add(
-        "BUTTON",
-        t(vi, "Bật bộ gõ tiếng Việt", "Enable Vietnamese input"),
-        BS_AUTOCHECKBOX | WS_TABSTOP,
-        24,
-        26,
-        220,
-        20,
-        ID_CHK_ENABLED,
-        font,
-    );
-    let lbl_encoding = add(
-        "STATIC",
-        t(vi, "Bảng mã:", "Encoding:"),
-        SS_LEFT,
-        24,
-        54,
-        80,
-        18,
-        0,
-        font,
-    );
+    // ── Nhóm "Điều khiển" ─────────────────────────────────────────────
+    let grp_control = add("BUTTON", t(vi, "Điều khiển", "Control"), BS_GROUPBOX, 12, 10, 372, 124, 0, font);
+    let lbl_encoding = add("STATIC", t(vi, "Bảng mã:", "Character set:"), SS_LEFT, 24, 34, 86, 18, 0, font);
     let cmb_encoding = add(
         "COMBOBOX",
         "",
         CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-        106,
-        51,
-        138,
+        114,
+        30,
+        254,
         160,
         ID_CMB_ENCODING,
         font,
     );
-    let lbl_method = add(
-        "STATIC",
-        t(vi, "Kiểu gõ:", "Method:"),
-        SS_LEFT,
-        24,
-        82,
-        80,
-        18,
-        0,
-        font,
-    );
+    let lbl_method = add("STATIC", t(vi, "Kiểu gõ:", "Input method:"), SS_LEFT, 24, 64, 86, 18, 0, font);
     let cmb_method = add(
         "COMBOBOX",
         "",
         CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-        106,
-        79,
-        138,
+        114,
+        60,
+        216,
         160,
         ID_CMB_METHOD,
         font,
     );
-    let lbl_switch = add(
-        "STATIC",
-        t(vi, "Phím chuyển:", "Switch key:"),
-        SS_LEFT,
-        24,
-        110,
-        80,
-        18,
-        0,
+    let btn_method_opts = add("BUTTON", "...", BS_PUSHBUTTON | WS_TABSTOP, 334, 60, 34, 24, ID_BTN_METHOD_OPTS, font);
+    let lbl_switch = add("STATIC", t(vi, "Phím chuyển:", "Switch key:"), SS_LEFT, 24, 96, 86, 18, 0, font);
+    let rad_ctrl_shift = add(
+        "BUTTON",
+        "CTRL + SHIFT",
+        BS_AUTORADIOBUTTON | WS_GROUP | WS_TABSTOP,
+        114,
+        95,
+        120,
+        20,
+        ID_RAD_CTRL_SHIFT,
         font,
     );
-    let cmb_switch = add(
-        "COMBOBOX",
-        "",
-        CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-        106,
-        107,
-        138,
-        160,
-        ID_CMB_SWITCH,
+    let rad_alt_z = add(
+        "BUTTON",
+        "ALT + Z",
+        BS_AUTORADIOBUTTON | WS_TABSTOP,
+        244,
+        95,
+        104,
+        20,
+        ID_RAD_ALT_Z,
         font,
     );
 
-    // ── Cột trái: Tuỳ chọn khác ───────────────────────────────────────
-    let grp_other = add(
-        "BUTTON",
-        t(vi, "Tuỳ chọn khác", "Other options"),
-        BS_GROUPBOX,
-        12,
-        168,
-        244,
-        204,
-        0,
-        font_bold,
-    );
-    let lbl_tone = add(
-        "STATIC",
-        t(vi, "Đặt dấu thanh:", "Tone placement:"),
-        SS_LEFT,
-        24,
-        190,
-        100,
-        18,
-        0,
-        font,
-    );
-    let cmb_tone = add(
-        "COMBOBOX",
-        "",
-        CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP,
-        126,
-        187,
-        118,
-        140,
-        ID_CMB_TONE,
-        font,
-    );
+    // ── Nút cột phải: Đóng / Kết thúc / Thu nhỏ ────────────────────────
+    let btn_close = add("BUTTON", t(vi, "Đóng", "Close"), BS_OWNERDRAW | WS_TABSTOP, 396, 18, 108, 32, ID_BTN_CLOSE, font);
+    let btn_exit = add("BUTTON", t(vi, "Kết thúc", "Exit"), BS_OWNERDRAW | WS_TABSTOP, 396, 58, 108, 32, ID_BTN_EXIT, font);
+    let btn_collapse = add("BUTTON", t(vi, "Thu nhỏ", "Less"), BS_OWNERDRAW | WS_TABSTOP, 396, 98, 108, 32, ID_BTN_COLLAPSE, font);
+
+    // ── Nhóm "Tùy chọn khác" ──────────────────────────────────────────
+    let grp_other = add("BUTTON", t(vi, "Tùy chọn khác", "Other options"), BS_GROUPBOX, 12, 144, 492, 144, 0, font);
     let chk_free = add(
         "BUTTON",
         t(vi, "Cho phép gõ tự do", "Allow free typing"),
         BS_AUTOCHECKBOX | WS_TABSTOP,
         24,
-        216,
-        220,
+        168,
+        234,
         20,
         ID_CHK_FREE,
         font,
     );
-    let chk_spell = add(
+    let chk_tone_modern = add(
         "BUTTON",
-        t(vi, "Kiểm tra chính tả", "Check spelling"),
+        t(vi, "Đặt dấu oà, uý (thay vì òa, úy)", "Modern tone (oà, uý instead of òa, úy)"),
         BS_AUTOCHECKBOX | WS_TABSTOP,
         24,
-        242,
-        220,
+        198,
+        234,
+        20,
+        ID_CHK_TONE_MODERN,
+        font,
+    );
+    let chk_clipboard = add(
+        "BUTTON",
+        t(vi, "Luôn sử dụng clipboard cho unicode", "Always use clipboard for Unicode"),
+        BS_AUTOCHECKBOX | WS_TABSTOP,
+        24,
+        228,
+        234,
+        20,
+        ID_CHK_CLIPBOARD,
+        font,
+    );
+    let chk_spell = add(
+        "BUTTON",
+        t(vi, "Bật kiểm tra chính tả", "Enable spell checking"),
+        BS_AUTOCHECKBOX | WS_TABSTOP,
+        264,
+        168,
+        234,
         20,
         ID_CHK_SPELL,
         font,
     );
     let chk_autocorrect = add(
         "BUTTON",
-        t(vi, "Tự động sửa lỗi gõ", "Auto-fix typos"),
+        t(vi, "Tự động khôi phục phím với từ sai", "Auto-restore keys for wrong words"),
         BS_AUTOCHECKBOX | WS_TABSTOP,
-        24,
-        268,
-        220,
+        264,
+        198,
+        234,
         20,
         ID_CHK_AUTOCORRECT,
         font,
     );
-    let chk_clipboard = add(
-        "BUTTON",
-        t(vi, "Chuyển Clipboard sang Unicode", "Convert clipboard to Unicode"),
-        BS_AUTOCHECKBOX | WS_TABSTOP,
-        24,
-        294,
-        220,
-        20,
-        ID_CHK_CLIPBOARD,
-        font,
-    );
     let chk_notify = add(
         "BUTTON",
-        t(vi, "Hiện thông báo khi đổi chế độ", "Show mode notifications"),
+        t(vi, "Hiện thông báo phản hồi", "Show feedback notifications"),
         BS_AUTOCHECKBOX | WS_TABSTOP,
-        24,
-        320,
-        220,
+        264,
+        228,
+        234,
         20,
         ID_CHK_NOTIFY,
         font,
     );
     let chk_warn = add(
         "BUTTON",
-        t(vi, "Cảnh báo khi chuyển ngôn ngữ", "Warn on language switch"),
+        t(vi, "Bật chuông khi chuyển ngôn ngữ", "Beep on language switch"),
         BS_AUTOCHECKBOX | WS_TABSTOP,
-        24,
-        346,
-        220,
+        264,
+        258,
+        234,
         20,
         ID_CHK_WARN,
         font,
     );
 
-    // ── Cột phải: Gõ tắt ──────────────────────────────────────────────
-    let grp_shortcuts = add(
-        "BUTTON",
-        t(vi, "Gõ tắt", "Text shortcuts"),
-        BS_GROUPBOX,
-        264,
-        12,
-        244,
-        110,
-        0,
-        font_bold,
-    );
+    // ── Nhóm "Tùy chọn gõ tắt" ────────────────────────────────────────
+    let grp_shortcuts = add("BUTTON", t(vi, "Tùy chọn gõ tắt", "Macro options"), BS_GROUPBOX, 12, 296, 248, 142, 0, font);
     let chk_shortcuts = add(
         "BUTTON",
-        t(vi, "Cho phép gõ tắt", "Enable text shortcuts"),
+        t(vi, "Cho phép gõ tắt", "Enable macro"),
         BS_AUTOCHECKBOX | WS_TABSTOP,
-        276,
-        32,
-        220,
+        24,
+        318,
+        228,
         20,
         ID_CHK_SHORTCUTS,
         font,
     );
     let chk_shortcuts_off = add(
         "BUTTON",
-        t(
-            vi,
-            "Gõ tắt cả khi tắt tiếng Việt",
-            "Shortcuts even when Vietnamese is off",
-        ),
+        t(vi, "Cho phép gõ tắt cả khi tắt tiếng Việt", "Allow macros when Vietnamese is off"),
         BS_AUTOCHECKBOX | WS_TABSTOP,
-        276,
-        58,
-        220,
+        24,
+        346,
+        228,
         20,
         ID_CHK_SHORTCUTS_OFF,
         font,
     );
     let btn_shortcuts = add(
         "BUTTON",
-        t(vi, "Bảng gõ tắt…", "Shortcut table…"),
+        t(vi, "Bảng gõ tắt...", "Macro table..."),
         BS_PUSHBUTTON | WS_TABSTOP,
-        276,
-        84,
-        130,
-        24,
+        38,
+        386,
+        196,
+        30,
         ID_BTN_SHORTCUTS,
         font,
     );
 
-    // ── Cột phải: Hệ thống ────────────────────────────────────────────
-    let grp_system = add(
-        "BUTTON",
-        t(vi, "Hệ thống", "System"),
-        BS_GROUPBOX,
-        264,
-        130,
-        244,
-        242,
-        0,
-        font_bold,
-    );
+    // ── Nhóm "Hệ thống" ───────────────────────────────────────────────
+    let grp_system = add("BUTTON", t(vi, "Hệ thống", "System"), BS_GROUPBOX, 268, 296, 236, 142, 0, font);
     let chk_start = add(
         "BUTTON",
-        t(vi, "Hiện hội thoại khi khởi động", "Show dialog on startup"),
+        t(vi, "Bật hội thoại này khi khởi động", "Show this dialog on startup"),
         BS_AUTOCHECKBOX | WS_TABSTOP,
-        276,
-        150,
-        220,
+        280,
+        316,
+        216,
         20,
         ID_CHK_START,
         font,
@@ -1073,149 +1195,78 @@ unsafe fn build_ui(hwnd: HWND) -> Box<Ui> {
         "BUTTON",
         t(vi, "Khởi động cùng Windows", "Start with Windows"),
         BS_AUTOCHECKBOX | WS_TABSTOP,
-        276,
-        176,
-        220,
+        280,
+        339,
+        216,
         20,
         ID_CHK_AUTOSTART,
         font,
     );
     let chk_perapp = add(
         "BUTTON",
-        t(vi, "Ghi nhớ theo ứng dụng", "Remember per application"),
+        t(vi, "Bật/Tắt theo từng ứng dụng", "Per-application input state"),
         BS_AUTOCHECKBOX | WS_TABSTOP,
-        276,
-        202,
-        220,
+        280,
+        362,
+        216,
         20,
         ID_CHK_PERAPP,
         font,
     );
     let chk_vi = add(
         "BUTTON",
-        t(vi, "Giao diện tiếng Việt", "Vietnamese interface"),
+        "Vietnamese interface",
         BS_AUTOCHECKBOX | WS_TABSTOP,
-        276,
-        228,
-        220,
+        280,
+        385,
+        216,
         20,
         ID_CHK_VI,
         font,
     );
     let chk_sleep = add(
         "BUTTON",
-        t(
-            vi,
-            "Ngủ đông khi chơi game",
-            "Sleep when a game is fullscreen",
-        ),
+        t(vi, "Ngủ đông khi chơi game", "Sleep in fullscreen games"),
         BS_AUTOCHECKBOX | WS_TABSTOP,
-        276,
-        254,
-        220,
+        280,
+        408,
+        216,
         20,
         ID_CHK_SLEEP,
         font,
     );
-    let note_vi = "Phím tắt:\r\nCtrl+Alt+M — đổi Telex/VNI\r\nCtrl+Alt+G — ngủ đông khi chơi game\r\nCtrl+Alt+S — mở bảng cài đặt";
-    let note_en = "Hotkeys:\r\nCtrl+Alt+M — Telex/VNI\r\nCtrl+Alt+G — game sleep\r\nCtrl+Alt+S — open settings";
-    let lbl_note = add(
-        "STATIC",
-        t(vi, note_vi, note_en),
-        SS_LEFT,
-        276,
-        286,
-        220,
-        74,
-        0,
-        font,
-    );
 
-    // ── Nút dưới cùng ─────────────────────────────────────────────────
-    let btn_help = add(
-        "BUTTON",
-        t(vi, "Trợ giúp", "Help"),
-        BS_PUSHBUTTON | WS_TABSTOP,
-        12,
-        384,
-        72,
-        28,
-        ID_BTN_HELP,
-        font,
-    );
-    let btn_about = add(
-        "BUTTON",
-        t(vi, "Giới thiệu", "About"),
-        BS_PUSHBUTTON | WS_TABSTOP,
-        90,
-        384,
-        84,
-        28,
-        ID_BTN_ABOUT,
-        font,
-    );
-    let btn_defaults = add(
-        "BUTTON",
-        t(vi, "Mặc định", "Defaults"),
-        BS_PUSHBUTTON | WS_TABSTOP,
-        180,
-        384,
-        80,
-        28,
-        ID_BTN_DEFAULTS,
-        font,
-    );
-    let btn_min = add(
-        "BUTTON",
-        t(vi, "Thu nhỏ", "Minimize"),
-        BS_PUSHBUTTON | WS_TABSTOP,
-        264,
-        384,
-        84,
-        28,
-        ID_BTN_MIN,
-        font,
-    );
-    let btn_close = add(
-        "BUTTON",
-        t(vi, "Đóng", "Close"),
-        BS_PUSHBUTTON | WS_TABSTOP,
-        354,
-        384,
-        76,
-        28,
-        ID_BTN_CLOSE,
-        font,
-    );
-    let btn_exit = add(
-        "BUTTON",
-        t(vi, "Thoát", "Exit"),
-        BS_PUSHBUTTON | WS_TABSTOP,
-        436,
-        384,
-        72,
-        28,
-        ID_BTN_EXIT,
-        font_bold,
-    );
+    // ── Thanh dưới cùng ───────────────────────────────────────────────
+    let btn_help = add("BUTTON", t(vi, "Hướng dẫn", "Help"), BS_OWNERDRAW | WS_TABSTOP, 12, 448, 106, 32, ID_BTN_HELP, font);
+    let btn_about = add("BUTTON", t(vi, "Thông tin", "About"), BS_OWNERDRAW | WS_TABSTOP, 126, 448, 106, 32, ID_BTN_ABOUT, font);
+    let btn_defaults = add("BUTTON", t(vi, "Mặc định", "Default"), BS_OWNERDRAW | WS_TABSTOP, 240, 448, 106, 32, ID_BTN_DEFAULTS, font);
+    let lnk_home = add("STATIC", "GitHub · RustKey", SS_LEFT | SS_NOTIFY, 360, 456, 144, 20, ID_LNK_HOME, font_link);
+
+    let icon_on = make_tray_icon(icon_px, true);
+    let icon_off = make_tray_icon(icon_px, false);
 
     let mut ui = Box::new(Ui {
         hwnd,
-        grp_controls,
-        chk_enabled,
+        dpi,
+        collapsed: false,
+        grp_control,
         lbl_encoding,
-        lbl_method,
-        lbl_switch,
         cmb_encoding,
+        lbl_method,
         cmb_method,
-        cmb_switch,
+        _btn_method_opts: btn_method_opts,
+        lbl_switch,
+        rad_ctrl_shift,
+        rad_alt_z,
+        btn_close,
+        btn_exit,
+        btn_collapse,
         grp_other,
-        lbl_tone,
-        cmb_tone,
         chk_free,
+        chk_tone_modern,
+        chk_clipboard,
         chk_spell,
         chk_autocorrect,
-        chk_clipboard,
         chk_notify,
         chk_warn,
         grp_shortcuts,
@@ -1228,18 +1279,25 @@ unsafe fn build_ui(hwnd: HWND) -> Box<Ui> {
         chk_perapp,
         chk_vi,
         chk_sleep,
-        lbl_note,
         btn_help,
         btn_about,
         btn_defaults,
-        btn_min,
-        btn_close,
-        btn_exit,
+        lnk_home,
+        font,
+        font_link,
         icon_on,
         icon_off,
+        gly_close: make_glyph_icon(glyph_px, GlyphKind::CloseCheck),
+        gly_exit: make_glyph_icon(glyph_px, GlyphKind::ExitDoor),
+        gly_up: make_glyph_icon(glyph_px, GlyphKind::ArrowUp),
+        gly_down: make_glyph_icon(glyph_px, GlyphKind::ArrowDown),
+        gly_help: make_glyph_icon(glyph_px, GlyphKind::BookHelp),
+        gly_about: make_glyph_icon(glyph_px, GlyphKind::InfoCircle),
+        gly_reset: make_glyph_icon(glyph_px, GlyphKind::ResetCycle),
         current_icon_on: s.enabled,
         tray_added: false,
         quitting: false,
+        last_tray_click: None,
         clip_seq: GetClipboardSequenceNumber(),
     });
 
@@ -1250,6 +1308,70 @@ unsafe fn build_ui(hwnd: HWND) -> Box<Ui> {
     ui
 }
 
+unsafe fn set_collapsed(u: &mut Ui, collapsed: bool) {
+    u.collapsed = collapsed;
+    let sc = |v: i32| (v * u.dpi + 48) / 96;
+    let vis = if collapsed { SW_HIDE } else { SW_SHOW };
+    for h in [
+        u.grp_other,
+        u.chk_free,
+        u.chk_tone_modern,
+        u.chk_clipboard,
+        u.chk_spell,
+        u.chk_autocorrect,
+        u.chk_notify,
+        u.chk_warn,
+        u.grp_shortcuts,
+        u.chk_shortcuts,
+        u.chk_shortcuts_off,
+        u.btn_shortcuts,
+        u.grp_system,
+        u.chk_start,
+        u.chk_autostart,
+        u.chk_perapp,
+        u.chk_vi,
+        u.chk_sleep,
+    ] {
+        ShowWindow(h, vis);
+    }
+
+    let bottom_y = if collapsed { 148 } else { 448 };
+    SetWindowPos(u.btn_help, 0, sc(12), sc(bottom_y), sc(106), sc(32), SWP_NOZORDER);
+    SetWindowPos(u.btn_about, 0, sc(126), sc(bottom_y), sc(106), sc(32), SWP_NOZORDER);
+    SetWindowPos(u.btn_defaults, 0, sc(240), sc(bottom_y), sc(106), sc(32), SWP_NOZORDER);
+    SetWindowPos(u.lnk_home, 0, sc(360), sc(bottom_y + 8), sc(144), sc(20), SWP_NOZORDER);
+
+    let vi = settings::get().vietnamese_ui;
+    set_text(
+        u.btn_collapse,
+        if collapsed {
+            t(vi, "Mở rộng", "More")
+        } else {
+            t(vi, "Thu nhỏ", "Less")
+        },
+    );
+    InvalidateRect(u.btn_collapse, std::ptr::null(), 1);
+
+    let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    let client_h = if collapsed { CLIENT_H_COLLAPSED } else { CLIENT_H_EXPANDED };
+    let mut wr = RECT {
+        left: 0,
+        top: 0,
+        right: sc(CLIENT_W),
+        bottom: sc(client_h),
+    };
+    AdjustWindowRect(&mut wr, style, 0);
+    SetWindowPos(
+        u.hwnd,
+        0,
+        0,
+        0,
+        wr.right - wr.left,
+        wr.bottom - wr.top,
+        SWP_NOMOVE | SWP_NOZORDER,
+    );
+}
+
 unsafe fn update_dependent(u: &Ui, s: Settings) {
     EnableWindow(u.chk_shortcuts_off, if s.shortcuts_enabled { 1 } else { 0 });
 }
@@ -1258,7 +1380,16 @@ unsafe fn sync_controls(u: &mut Ui) {
     let s = settings::get();
     let vi = s.vietnamese_ui;
 
-    set_check(u.chk_enabled, s.enabled);
+    let title = format!(
+        "RustKey 1.1.0 [{}]{}",
+        if s.enabled { "V" } else { "E" },
+        if s.enabled {
+            ""
+        } else {
+            t(vi, " — tiếng Anh", " — English")
+        }
+    );
+    set_text(u.hwnd, &title);
 
     let encodings = [
         encoding_label(Encoding::Unicode, vi),
@@ -1275,28 +1406,15 @@ unsafe fn sync_controls(u: &mut Ui) {
     let method_sel = if s.method == Method::Vni { 1 } else { 0 };
     fill_combo(u.cmb_method, &methods, method_sel);
 
-    let switches = [
-        SwitchKey::CtrlAltV.name(),
-        SwitchKey::CtrlAltSpace.name(),
-        SwitchKey::AltZ.name(),
-    ];
-    let switch_sel = SwitchKey::all()
-        .iter()
-        .position(|&k| k == s.switch_key)
-        .unwrap_or(0);
-    fill_combo(u.cmb_switch, &switches, switch_sel);
-
-    let tones = [
-        tone_label(ToneStyle::Traditional, vi),
-        tone_label(ToneStyle::Modern, vi),
-    ];
-    let tone_sel = if s.tone_style == ToneStyle::Modern { 1 } else { 0 };
-    fill_combo(u.cmb_tone, &tones, tone_sel);
+    let is_alt_z = s.switch_key == SwitchKey::AltZ;
+    set_check(u.rad_ctrl_shift, !is_alt_z);
+    set_check(u.rad_alt_z, is_alt_z);
 
     set_check(u.chk_free, s.free_typing);
+    set_check(u.chk_tone_modern, s.tone_style == ToneStyle::Modern);
+    set_check(u.chk_clipboard, s.clipboard_unicode);
     set_check(u.chk_spell, s.spell_check);
     set_check(u.chk_autocorrect, s.auto_correct);
-    set_check(u.chk_clipboard, s.clipboard_unicode);
     set_check(u.chk_notify, s.notify);
     set_check(u.chk_warn, s.warn_switch);
 
@@ -1314,117 +1432,68 @@ unsafe fn sync_controls(u: &mut Ui) {
 }
 
 unsafe fn retranslate(u: &mut Ui, vi: bool) {
-    set_text(
-        u.hwnd,
-        t(
-            vi,
-            "RustKey — Bộ gõ tiếng Việt",
-            "RustKey — Vietnamese Input Method",
-        ),
-    );
-    set_text(u.grp_controls, t(vi, "Bộ gõ", "Input"));
-    set_text(
-        u.chk_enabled,
-        t(vi, "Bật bộ gõ tiếng Việt", "Enable Vietnamese input"),
-    );
-    set_text(u.lbl_encoding, t(vi, "Bảng mã:", "Encoding:"));
-    set_text(u.lbl_method, t(vi, "Kiểu gõ:", "Method:"));
+    set_text(u.grp_control, t(vi, "Điều khiển", "Control"));
+    set_text(u.lbl_encoding, t(vi, "Bảng mã:", "Character set:"));
+    set_text(u.lbl_method, t(vi, "Kiểu gõ:", "Input method:"));
     set_text(u.lbl_switch, t(vi, "Phím chuyển:", "Switch key:"));
 
-    set_text(u.grp_other, t(vi, "Tuỳ chọn khác", "Other options"));
-    set_text(u.lbl_tone, t(vi, "Đặt dấu thanh:", "Tone placement:"));
+    set_text(u.btn_close, t(vi, "Đóng", "Close"));
+    set_text(u.btn_exit, t(vi, "Kết thúc", "Exit"));
+    set_text(
+        u.btn_collapse,
+        if u.collapsed {
+            t(vi, "Mở rộng", "More")
+        } else {
+            t(vi, "Thu nhỏ", "Less")
+        },
+    );
+
+    set_text(u.grp_other, t(vi, "Tùy chọn khác", "Other options"));
     set_text(u.chk_free, t(vi, "Cho phép gõ tự do", "Allow free typing"));
-    set_text(u.chk_spell, t(vi, "Kiểm tra chính tả", "Check spelling"));
-    set_text(u.chk_autocorrect, t(vi, "Tự động sửa lỗi gõ", "Auto-fix typos"));
+    set_text(
+        u.chk_tone_modern,
+        t(vi, "Đặt dấu oà, uý (thay vì òa, úy)", "Modern tone (oà, uý instead of òa, úy)"),
+    );
     set_text(
         u.chk_clipboard,
-        t(
-            vi,
-            "Chuyển Clipboard sang Unicode",
-            "Convert clipboard to Unicode",
-        ),
+        t(vi, "Luôn sử dụng clipboard cho unicode", "Always use clipboard for Unicode"),
     );
+    set_text(u.chk_spell, t(vi, "Bật kiểm tra chính tả", "Enable spell checking"));
     set_text(
-        u.chk_notify,
-        t(
-            vi,
-            "Hiện thông báo khi đổi chế độ",
-            "Show mode notifications",
-        ),
+        u.chk_autocorrect,
+        t(vi, "Tự động khôi phục phím với từ sai", "Auto-restore keys for wrong words"),
     );
-    set_text(
-        u.chk_warn,
-        t(
-            vi,
-            "Cảnh báo khi chuyển ngôn ngữ",
-            "Warn on language switch",
-        ),
-    );
+    set_text(u.chk_notify, t(vi, "Hiện thông báo phản hồi", "Show feedback notifications"));
+    set_text(u.chk_warn, t(vi, "Bật chuông khi chuyển ngôn ngữ", "Beep on language switch"));
 
-    set_text(u.grp_shortcuts, t(vi, "Gõ tắt", "Text shortcuts"));
-    set_text(
-        u.chk_shortcuts,
-        t(vi, "Cho phép gõ tắt", "Enable text shortcuts"),
-    );
+    set_text(u.grp_shortcuts, t(vi, "Tùy chọn gõ tắt", "Macro options"));
+    set_text(u.chk_shortcuts, t(vi, "Cho phép gõ tắt", "Enable macro"));
     set_text(
         u.chk_shortcuts_off,
-        t(
-            vi,
-            "Gõ tắt cả khi tắt tiếng Việt",
-            "Shortcuts even when Vietnamese is off",
-        ),
+        t(vi, "Cho phép gõ tắt cả khi tắt tiếng Việt", "Allow macros when Vietnamese is off"),
     );
-    set_text(u.btn_shortcuts, t(vi, "Bảng gõ tắt…", "Shortcut table…"));
+    set_text(u.btn_shortcuts, t(vi, "Bảng gõ tắt...", "Macro table..."));
 
     set_text(u.grp_system, t(vi, "Hệ thống", "System"));
-    set_text(
-        u.chk_start,
-        t(vi, "Hiện hội thoại khi khởi động", "Show dialog on startup"),
-    );
-    set_text(
-        u.chk_autostart,
-        t(vi, "Khởi động cùng Windows", "Start with Windows"),
-    );
-    set_text(
-        u.chk_perapp,
-        t(vi, "Ghi nhớ theo ứng dụng", "Remember per application"),
-    );
-    set_text(
-        u.chk_vi,
-        t(vi, "Giao diện tiếng Việt", "Vietnamese interface"),
-    );
-    set_text(
-        u.chk_sleep,
-        t(
-            vi,
-            "Ngủ đông khi chơi game",
-            "Sleep when a game is fullscreen",
-        ),
-    );
-    set_text(
-        u.lbl_note,
-        t(
-            vi,
-            "Phím tắt:\r\nCtrl+Alt+M — đổi Telex/VNI\r\nCtrl+Alt+G — ngủ đông khi chơi game\r\nCtrl+Alt+S — mở bảng cài đặt",
-            "Hotkeys:\r\nCtrl+Alt+M — Telex/VNI\r\nCtrl+Alt+G — game sleep\r\nCtrl+Alt+S — open settings",
-        ),
-    );
+    set_text(u.chk_start, t(vi, "Bật hội thoại này khi khởi động", "Show this dialog on startup"));
+    set_text(u.chk_autostart, t(vi, "Khởi động cùng Windows", "Start with Windows"));
+    set_text(u.chk_perapp, t(vi, "Bật/Tắt theo từng ứng dụng", "Per-application input state"));
+    set_text(u.chk_sleep, t(vi, "Ngủ đông khi chơi game", "Sleep in fullscreen games"));
 
-    set_text(u.btn_help, t(vi, "Trợ giúp", "Help"));
-    set_text(u.btn_about, t(vi, "Giới thiệu", "About"));
-    set_text(u.btn_defaults, t(vi, "Mặc định", "Defaults"));
-    set_text(u.btn_min, t(vi, "Thu nhỏ", "Minimize"));
-    set_text(u.btn_close, t(vi, "Đóng", "Close"));
-    set_text(u.btn_exit, t(vi, "Thoát", "Exit"));
+    set_text(u.btn_help, t(vi, "Hướng dẫn", "Help"));
+    set_text(u.btn_about, t(vi, "Thông tin", "About"));
+    set_text(u.btn_defaults, t(vi, "Mặc định", "Default"));
 
     sync_controls(u);
+    for b in [u.btn_close, u.btn_exit, u.btn_collapse, u.btn_help, u.btn_about, u.btn_defaults] {
+        InvalidateRect(b, std::ptr::null(), 1);
+    }
 }
 
 unsafe fn apply_from_controls(u: &mut Ui) {
     let old = settings::get();
     let mut s = old;
 
-    s.enabled = is_checked(u.chk_enabled);
     s.encoding = *Encoding::all()
         .get(combo_idx(u.cmb_encoding))
         .unwrap_or(&Encoding::Unicode);
@@ -1433,19 +1502,21 @@ unsafe fn apply_from_controls(u: &mut Ui) {
     } else {
         Method::Telex
     };
-    s.switch_key = *SwitchKey::all()
-        .get(combo_idx(u.cmb_switch))
-        .unwrap_or(&SwitchKey::CtrlAltV);
-    s.tone_style = if combo_idx(u.cmb_tone) == 1 {
+    s.switch_key = if is_checked(u.rad_alt_z) {
+        SwitchKey::AltZ
+    } else {
+        SwitchKey::CtrlShift
+    };
+
+    s.free_typing = is_checked(u.chk_free);
+    s.tone_style = if is_checked(u.chk_tone_modern) {
         ToneStyle::Modern
     } else {
         ToneStyle::Traditional
     };
-
-    s.free_typing = is_checked(u.chk_free);
+    s.clipboard_unicode = is_checked(u.chk_clipboard);
     s.spell_check = is_checked(u.chk_spell);
     s.auto_correct = is_checked(u.chk_autocorrect);
-    s.clipboard_unicode = is_checked(u.chk_clipboard);
     s.notify = is_checked(u.chk_notify);
     s.warn_switch = is_checked(u.chk_warn);
 
@@ -1493,19 +1564,18 @@ unsafe fn show_help(hwnd: HWND) {
     let vi = s.vietnamese_ui;
     let text = if vi {
         format!(
-            "RustKey — trợ giúp nhanh\r\n\r\n\
+            "RustKey — hướng dẫn nhanh\r\n\r\n\
              • Bật/tắt tiếng Việt: {}\r\n\
              • Đổi Telex/VNI: Ctrl+Alt+M\r\n\
-             • Bật/tắt ngủ đông khi chơi game: Ctrl+Alt+G\r\n\
-             • Mở bảng cài đặt: Ctrl+Alt+S\r\n\
-             • Nháy đúp biểu tượng khay để mở bảng; nháy chuột phải để mở menu nhanh.\r\n\r\n\
+             • Ngủ đông khi chơi game: Ctrl+Alt+G\r\n\
+             • Mở bảng điều khiển: Ctrl+Alt+S\r\n\
+             • Nháy chuột trái vào biểu tượng khay: chuyển V/E; chuột phải để mở menu.\r\n\r\n\
              Bảng mã:\r\n\
              • Unicode — dùng cho hầu hết ứng dụng hiện đại.\r\n\
              • Unicode tổ hợp — cho phần mềm cũ cần dấu rời.\r\n\
              • VIQR — dạng gõ ASCII.\r\n\r\n\
-             Gõ tắt: bật “Cho phép gõ tắt”, mở “Bảng gõ tắt…”, mỗi dòng nhập dạng:\r\n\
-             \x20   tắt=nội dung\r\n\
-             Ví dụ: vn=Việt Nam",
+             Gõ tắt: bật “Cho phép gõ tắt”, mở “Bảng gõ tắt...”, mỗi dòng nhập:\r\n\
+             \x20   tắt=nội dung (ví dụ: vn=Việt Nam)",
             s.switch_key.name()
         )
     } else {
@@ -1515,21 +1585,20 @@ unsafe fn show_help(hwnd: HWND) {
              • Switch Telex/VNI: Ctrl+Alt+M\r\n\
              • Toggle game sleep: Ctrl+Alt+G\r\n\
              • Open settings: Ctrl+Alt+S\r\n\
-             • Double-click the tray icon to open the panel; right-click for the quick menu.\r\n\r\n\
+             • Left-click the tray icon to switch V/E; right-click for the menu.\r\n\r\n\
              Encodings:\r\n\
              • Unicode — for modern applications.\r\n\
-             • Unicode Compound — for legacy software that expects separate marks.\r\n\
+             • Unicode Compound — for legacy software.\r\n\
              • VIQR — plain ASCII input.\r\n\r\n\
-             Text shortcuts: enable “Enable text shortcuts”, open “Shortcut table…”, one entry per line:\r\n\
-             \x20   key=text\r\n\
-             Example: vn=Viet Nam",
+             Macros: enable “Enable macro”, open “Macro table...”, one per line:\r\n\
+             \x20   key=text (e.g. vn=Viet Nam)",
             s.switch_key.name()
         )
     };
     MessageBoxW(
         hwnd,
         wide(&text).as_ptr(),
-        wide(t(vi, "Trợ giúp RustKey", "RustKey Help")).as_ptr(),
+        wide(t(vi, "Hướng dẫn RustKey", "RustKey Help")).as_ptr(),
         MB_ICONINFORMATION,
     );
 }
@@ -1540,34 +1609,108 @@ unsafe fn show_about(hwnd: HWND) {
     let text = if vi {
         format!(
             "RustKey 1.1.0\r\n\
-             Bộ gõ tiếng Việt mã nguồn mở, viết bằng Rust.\r\n\r\n\
+             Bộ gõ tiếng Việt mã nguồn mở viết bằng Rust.\r\n\r\n\
              • Engine Telex/VNI dùng chung vncore.\r\n\
              • Giao diện native Win32, không phụ thuộc thư viện ngoài.\r\n\
-             • Bảng mã: Unicode, Unicode tổ hợp, VIQR.\r\n\
-             • Cấu hình: {}\r\n\r\n\
-             Phím tắt: {} · Ctrl+Alt+M · Ctrl+Alt+G · Ctrl+Alt+S",
+             • Cấu hình: {}\r\n\
+             • Trang chủ: {}",
             settings::config_path().display(),
-            s.switch_key.name()
+            REPO_URL
         )
     } else {
         format!(
             "RustKey 1.1.0\r\n\
              Open-source Vietnamese input method written in Rust.\r\n\r\n\
              • Shared Telex/VNI engine (vncore).\r\n\
-             • Native Win32 interface with no external UI dependencies.\r\n\
-             • Encodings: Unicode, Unicode Compound, VIQR.\r\n\
-             • Configuration: {}\r\n\r\n\
-             Hotkeys: {} · Ctrl+Alt+M · Ctrl+Alt+G · Ctrl+Alt+S",
+             • Native Win32 interface with zero external UI dependencies.\r\n\
+             • Config: {}\r\n\
+             • Homepage: {}",
             settings::config_path().display(),
-            s.switch_key.name()
+            REPO_URL
         )
     };
     MessageBoxW(
         hwnd,
         wide(&text).as_ptr(),
-        wide(t(vi, "Giới thiệu RustKey", "About RustKey")).as_ptr(),
+        wide(t(vi, "Thông tin RustKey", "About RustKey")).as_ptr(),
         MB_ICONINFORMATION,
     );
+}
+
+// ─────────────────────────── vẽ nút có icon ───────────────────────────
+
+unsafe fn draw_icon_button(u: &Ui, dis: &DRAWITEMSTRUCT) {
+    let dc = dis.hdc;
+    let rc = dis.rc_item;
+    let pressed = (dis.item_state & ODS_SELECTED) != 0;
+    let focused = (dis.item_state & ODS_FOCUS) != 0;
+
+    let bg_color: u32 = if pressed { 0x00E4_E4E4 } else { 0x00FA_FAFA };
+    let border_color: u32 = if focused { 0x00D7_7800 } else { 0x00C8_C8C8 };
+    let bg_brush = CreateSolidBrush(bg_color);
+    let pen = CreatePen(0, 1, border_color);
+
+    let parent_brush = GetSysColorBrush(COLOR_BTNFACE);
+    FillRect(dc, &rc, parent_brush);
+
+    let old_brush = SelectObject(dc, bg_brush);
+    let old_pen = SelectObject(dc, pen);
+    let r_rad = (6 * u.dpi + 48) / 96;
+    RoundRect(dc, rc.left, rc.top, rc.right, rc.bottom, r_rad, r_rad);
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    DeleteObject(bg_brush);
+    DeleteObject(pen);
+
+    let icon = match dis.ctl_id as usize {
+        ID_BTN_CLOSE => u.gly_close,
+        ID_BTN_EXIT => u.gly_exit,
+        ID_BTN_COLLAPSE => {
+            if u.collapsed {
+                u.gly_down
+            } else {
+                u.gly_up
+            }
+        }
+        ID_BTN_HELP => u.gly_help,
+        ID_BTN_ABOUT => u.gly_about,
+        ID_BTN_DEFAULTS => u.gly_reset,
+        _ => 0,
+    };
+
+    let sc = |v: i32| (v * u.dpi + 48) / 96;
+    let icon_sz = sc(16);
+    let pad_x = sc(10);
+    let off = if pressed { 1 } else { 0 };
+    if icon != 0 {
+        let iy = rc.top + ((rc.bottom - rc.top) - icon_sz) / 2 + off;
+        DrawIconEx(dc, rc.left + pad_x + off, iy, icon, icon_sz, icon_sz, 0, 0, DI_NORMAL);
+    }
+
+    let len = GetWindowTextLengthW(dis.hwnd_item).max(0) as usize;
+    let mut buf = vec![0u16; len + 1];
+    let got = GetWindowTextW(dis.hwnd_item, buf.as_mut_ptr(), (len + 1) as i32);
+    let mut tr = RECT {
+        left: rc.left + pad_x + icon_sz + sc(8) + off,
+        top: rc.top + off,
+        right: rc.right - sc(6),
+        bottom: rc.bottom + off,
+    };
+    SetBkMode(dc, TRANSPARENT);
+    SetTextColor(dc, 0x001E_1E1E);
+    let old_font = SelectObject(dc, u.font);
+    DrawTextW(dc, buf.as_ptr(), got, &mut tr, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+    SelectObject(dc, old_font);
+
+    if focused {
+        let fr = RECT {
+            left: rc.left + 3,
+            top: rc.top + 3,
+            right: rc.right - 3,
+            bottom: rc.bottom - 3,
+        };
+        DrawFocusRect(dc, &fr);
+    }
 }
 
 // ─────────────────────────── bảng gõ tắt ───────────────────────────
@@ -1613,7 +1756,7 @@ unsafe fn open_shortcuts_dialog(parent: HWND) {
     let y = ((sh - win_h) / 2).max(0);
 
     let cls = shortcut_class_name();
-    let title = wide(t(vi, "Bảng gõ tắt — RustKey", "Text shortcuts — RustKey"));
+    let title = wide(t(vi, "Bảng gõ tắt — RustKey", "Macro table — RustKey"));
     let hwnd = CreateWindowExW(
         0,
         cls.as_ptr(),
@@ -1632,8 +1775,8 @@ unsafe fn open_shortcuts_dialog(parent: HWND) {
         return;
     }
 
-    let font = make_font(dpi, 9, false);
-    let font_bold = make_font(dpi, 9, true);
+    let font = make_font(dpi, 9, false, false);
+    let font_bold = make_font(dpi, 9, true, false);
     add_control(
         hwnd,
         "STATIC",
@@ -1654,13 +1797,7 @@ unsafe fn open_shortcuts_dialog(parent: HWND) {
         hwnd,
         "EDIT",
         "",
-        WS_BORDER
-            | WS_VSCROLL
-            | ES_MULTILINE
-            | ES_AUTOVSCROLL
-            | ES_AUTOHSCROLL
-            | ES_WANTRETURN
-            | WS_TABSTOP,
+        WS_BORDER | WS_VSCROLL | ES_MULTILINE | ES_AUTOVSCROLL | ES_AUTOHSCROLL | ES_WANTRETURN | WS_TABSTOP,
         sc(12),
         sc(48),
         sc(436),
@@ -1668,30 +1805,8 @@ unsafe fn open_shortcuts_dialog(parent: HWND) {
         ID_EDIT_SHORTCUTS,
         font,
     );
-    add_control(
-        hwnd,
-        "BUTTON",
-        t(vi, "Lưu", "Save"),
-        BS_PUSHBUTTON | WS_TABSTOP,
-        sc(12),
-        sc(300),
-        sc(100),
-        sc(28),
-        ID_BTN_SAVE_SC,
-        font_bold,
-    );
-    add_control(
-        hwnd,
-        "BUTTON",
-        t(vi, "Huỷ", "Cancel"),
-        BS_PUSHBUTTON | WS_TABSTOP,
-        sc(124),
-        sc(300),
-        sc(100),
-        sc(28),
-        ID_BTN_CANCEL_SC,
-        font,
-    );
+    add_control(hwnd, "BUTTON", t(vi, "Lưu", "Save"), BS_PUSHBUTTON | WS_TABSTOP, sc(12), sc(300), sc(100), sc(28), ID_BTN_SAVE_SC, font_bold);
+    add_control(hwnd, "BUTTON", t(vi, "Huỷ", "Cancel"), BS_PUSHBUTTON | WS_TABSTOP, sc(124), sc(300), sc(100), sc(28), ID_BTN_CANCEL_SC, font);
 
     let mut text = String::new();
     for (key, value) in settings::shortcuts() {
@@ -1748,12 +1863,7 @@ unsafe extern "system" fn sc_wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
-            let mut rc = RECT {
-                left: 0,
-                top: 0,
-                right: 0,
-                bottom: 0,
-            };
+            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
             GetClientRect(hwnd, &mut rc);
             FillRect(hdc, &rc, GetSysColorBrush(COLOR_BTNFACE));
             EndPaint(hwnd, &ps);
@@ -1804,100 +1914,6 @@ unsafe extern "system" fn sc_wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize
 }
 
 // ─────────────────────────── clipboard → Unicode dựng sẵn ───────────────────────────
-
-// Bảng 6 thanh điệu: không, sắc, huyền, hỏi, ngã, nặng.
-const VOWEL_A: [char; 6] = ['a', 'á', 'à', 'ả', 'ã', 'ạ'];
-const VOWEL_A_BREVE: [char; 6] = ['ă', 'ắ', 'ằ', 'ẳ', 'ẵ', 'ặ'];
-const VOWEL_A_CIRC: [char; 6] = ['â', 'ấ', 'ầ', 'ẩ', 'ẫ', 'ậ'];
-const VOWEL_E: [char; 6] = ['e', 'é', 'è', 'ẻ', 'ẽ', 'ẹ'];
-const VOWEL_E_CIRC: [char; 6] = ['ê', 'ế', 'ề', 'ể', 'ễ', 'ệ'];
-const VOWEL_I: [char; 6] = ['i', 'í', 'ì', 'ỉ', 'ĩ', 'ị'];
-const VOWEL_O: [char; 6] = ['o', 'ó', 'ò', 'ỏ', 'õ', 'ọ'];
-const VOWEL_O_CIRC: [char; 6] = ['ô', 'ố', 'ồ', 'ổ', 'ỗ', 'ộ'];
-const VOWEL_O_HORN: [char; 6] = ['ơ', 'ớ', 'ờ', 'ở', 'ỡ', 'ợ'];
-const VOWEL_U: [char; 6] = ['u', 'ú', 'ù', 'ủ', 'ũ', 'ụ'];
-const VOWEL_U_HORN: [char; 6] = ['ư', 'ứ', 'ừ', 'ử', 'ữ', 'ự'];
-const VOWEL_Y: [char; 6] = ['y', 'ý', 'ỳ', 'ỷ', 'ỹ', 'ỵ'];
-
-fn tone_index(tone: Option<char>) -> Option<usize> {
-    match tone {
-        None => Some(0),
-        Some('\u{0301}') => Some(1), // sắc
-        Some('\u{0300}') => Some(2), // huyền
-        Some('\u{0309}') => Some(3), // hỏi
-        Some('\u{0303}') => Some(4), // ngã
-        Some('\u{0323}') => Some(5), // nặng
-        _ => None,
-    }
-}
-
-fn compose_vowel(base: char, shape: Option<char>, tone: Option<char>) -> Option<char> {
-    let table: &[char; 6] = match (base.to_ascii_lowercase(), shape) {
-        ('a', None) => &VOWEL_A,
-        ('a', Some('\u{0306}')) => &VOWEL_A_BREVE,
-        ('a', Some('\u{0302}')) => &VOWEL_A_CIRC,
-        ('e', None) => &VOWEL_E,
-        ('e', Some('\u{0302}')) => &VOWEL_E_CIRC,
-        ('i', None) => &VOWEL_I,
-        ('o', None) => &VOWEL_O,
-        ('o', Some('\u{0302}')) => &VOWEL_O_CIRC,
-        ('o', Some('\u{031B}')) => &VOWEL_O_HORN,
-        ('u', None) => &VOWEL_U,
-        ('u', Some('\u{031B}')) => &VOWEL_U_HORN,
-        ('y', None) => &VOWEL_Y,
-        _ => return None,
-    };
-    let index = tone_index(tone)?;
-    let composed = table[index];
-    Some(if base.is_ascii_uppercase() {
-        composed.to_uppercase().next().unwrap_or(composed)
-    } else {
-        composed
-    })
-}
-
-/// Gộp các dấu tổ hợp Unicode (NFD) thành chữ Việt dựng sẵn (NFC).
-fn normalize_text(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let mut i = 0;
-    while i < chars.len() {
-        let base = chars[i];
-        if base.is_ascii_alphabetic() {
-            let mut shape = None;
-            let mut tone = None;
-            let mut j = i + 1;
-            while j < chars.len() {
-                match chars[j] {
-                    '\u{0302}' | '\u{0306}' | '\u{031B}' => {
-                        shape = Some(chars[j]);
-                        j += 1;
-                    }
-                    '\u{0300}' | '\u{0301}' | '\u{0303}' | '\u{0309}' | '\u{0323}' => {
-                        tone = Some(chars[j]);
-                        j += 1;
-                    }
-                    _ => break,
-                }
-            }
-            if j > i + 1 {
-                if let Some(composed) = compose_vowel(base, shape, tone) {
-                    out.push(composed);
-                } else {
-                    out.push(base);
-                    for &mark in &chars[i + 1..j] {
-                        out.push(mark);
-                    }
-                }
-                i = j;
-                continue;
-            }
-        }
-        out.push(base);
-        i += 1;
-    }
-    out
-}
 
 unsafe fn read_clipboard(hwnd: HWND) -> Option<String> {
     if OpenClipboard(hwnd) == 0 {
@@ -1956,7 +1972,7 @@ unsafe fn normalize_clipboard(hwnd: HWND) -> bool {
         Some(t) => t,
         None => return false,
     };
-    let normalized = normalize_text(&text);
+    let normalized = settings::normalize_unicode(&text);
     if normalized == text {
         return true;
     }
@@ -1967,20 +1983,18 @@ unsafe fn show_balloon(u: &mut Ui, msg: &str) {
     if !u.tray_added {
         return;
     }
-    let mut d = tray_data(u, &tip_text(&settings::get(), false));
+    let s = settings::get();
+    let sleeping = s.auto_sleep && GAME_ACTIVE.load(Ordering::Relaxed);
+    let mut d = tray_data(u, &tip_text(&s, sleeping));
     d.u_flags = NIF_INFO;
     d.dw_info_flags = NIIF_INFO;
     let title = wide("RustKey");
     let n = title.len().saturating_sub(1).min(d.sz_info_title.len());
     d.sz_info_title[..n].copy_from_slice(&title[..n]);
-    let info: Vec<u16> = msg
-        .encode_utf16()
-        .take(d.sz_info.len().saturating_sub(1))
-        .collect();
+    let info: Vec<u16> = msg.encode_utf16().take(d.sz_info.len().saturating_sub(1)).collect();
     d.sz_info[..info.len()].copy_from_slice(&info);
     Shell_NotifyIconW(NIM_MODIFY, &d);
 }
-
 
 unsafe fn show_window(u: &mut Ui) {
     ShowWindow(u.hwnd, SW_SHOW);
@@ -1993,12 +2007,31 @@ unsafe fn hide_window(u: &mut Ui) {
     ShowWindow(u.hwnd, SW_HIDE);
 }
 
-unsafe fn toggle_window(u: &mut Ui) {
-    if IsWindowVisible(u.hwnd) != 0 {
-        hide_window(u);
-    } else {
-        show_window(u);
+/// Nháy chuột trái vào biểu tượng khay: chuyển ngay V ↔ E.
+unsafe fn tray_toggle_language(u: &mut Ui) {
+    let now = Instant::now();
+    if let Some(prev) = u.last_tray_click {
+        if now.duration_since(prev).as_millis() < 400 {
+            u.last_tray_click = Some(now);
+            return;
+        }
     }
+    u.last_tray_click = Some(now);
+
+    let s = settings::update_and_save(|s| s.enabled = !s.enabled);
+    let vi = s.vietnamese_ui;
+    let msg = if s.enabled {
+        t(vi, "Bật bộ gõ tiếng Việt [V]", "Vietnamese input on [V]")
+    } else {
+        t(vi, "Tắt bộ gõ tiếng Việt [E] — gõ tiếng Anh", "Vietnamese input off [E] — English typing")
+    };
+    if s.warn_switch {
+        MessageBeep(0xFFFF_FFFF);
+    }
+    if s.notify {
+        settings::notify(msg);
+    }
+    sync_controls(u);
 }
 
 // ─────────────────────────── menu khay ───────────────────────────
@@ -2014,35 +2047,24 @@ unsafe fn show_tray_menu(u: &mut Ui) {
         CMD_TOGGLE,
         wide(&format!(
             "{} ({})",
-            t(vi, "Bật bộ gõ", "Enable input"),
+            if s.enabled {
+                t(vi, "Bật bộ gõ tiếng Việt [V]", "Vietnamese input on [V]")
+            } else {
+                t(vi, "Tắt — gõ tiếng Anh [E]", "Off — English typing [E]")
+            },
             s.switch_key.name()
         ))
         .as_ptr(),
     );
     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-    AppendMenuW(
-        menu,
-        MF_STRING | chk(s.method == Method::Telex),
-        CMD_TELEX,
-        wide("Telex").as_ptr(),
-    );
-    AppendMenuW(
-        menu,
-        MF_STRING | chk(s.method == Method::Vni),
-        CMD_VNI,
-        wide("VNI").as_ptr(),
-    );
+    AppendMenuW(menu, MF_STRING | chk(s.method == Method::Telex), CMD_TELEX, wide("Telex").as_ptr());
+    AppendMenuW(menu, MF_STRING | chk(s.method == Method::Vni), CMD_VNI, wide("VNI").as_ptr());
     AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(
         menu,
         MF_STRING | chk(s.auto_sleep),
         CMD_SLEEP,
-        wide(t(
-            vi,
-            "Ngủ đông khi chơi game",
-            "Sleep when a game is fullscreen",
-        ))
-        .as_ptr(),
+        wide(t(vi, "Ngủ đông khi chơi game", "Sleep in fullscreen games")).as_ptr(),
     );
     AppendMenuW(
         menu,
@@ -2055,38 +2077,15 @@ unsafe fn show_tray_menu(u: &mut Ui) {
         menu,
         MF_STRING,
         CMD_CLIPBOARD,
-        wide(t(
-            vi,
-            "Chuẩn hoá Clipboard → Unicode",
-            "Normalize clipboard → Unicode",
-        ))
-        .as_ptr(),
+        wide(t(vi, "Chuẩn hoá Clipboard → Unicode", "Normalize clipboard → Unicode")).as_ptr(),
     );
-    AppendMenuW(
-        menu,
-        MF_STRING,
-        CMD_OPEN,
-        wide(t(vi, "Cài đặt…", "Settings…")).as_ptr(),
-    );
-    AppendMenuW(
-        menu,
-        MF_STRING,
-        CMD_QUIT,
-        wide(t(vi, "Thoát RustKey", "Quit RustKey")).as_ptr(),
-    );
+    AppendMenuW(menu, MF_STRING, CMD_OPEN, wide(t(vi, "Cài đặt…", "Settings…")).as_ptr());
+    AppendMenuW(menu, MF_STRING, CMD_QUIT, wide(t(vi, "Kết thúc", "Exit")).as_ptr());
 
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
     SetForegroundWindow(u.hwnd);
-    let cmd = TrackPopupMenu(
-        menu,
-        TPM_RIGHTBUTTON | TPM_RETURNCMD,
-        pt.x,
-        pt.y,
-        0,
-        u.hwnd,
-        std::ptr::null(),
-    );
+    let cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, u.hwnd, std::ptr::null());
     DestroyMenu(menu);
 
     match cmd as usize {
@@ -2110,19 +2109,9 @@ unsafe fn show_tray_menu(u: &mut Ui) {
         CMD_CLIPBOARD => {
             let ok = normalize_clipboard(u.hwnd);
             let msg = if ok {
-                t(
-                    vi,
-                    "Đã chuẩn hoá Clipboard sang Unicode",
-                    "Clipboard normalized to Unicode",
-                )
-                .to_string()
+                t(vi, "Đã chuẩn hoá Clipboard sang Unicode", "Clipboard normalized to Unicode").to_string()
             } else {
-                t(
-                    vi,
-                    "Không đọc được Clipboard",
-                    "Could not read the clipboard",
-                )
-                .to_string()
+                t(vi, "Không đọc được Clipboard", "Could not read the clipboard").to_string()
             };
             settings::notify(msg.clone());
             show_balloon(u, &msg);
@@ -2137,16 +2126,6 @@ unsafe fn show_tray_menu(u: &mut Ui) {
     sync_controls(u);
 }
 
-// ─────────────────────────── vẽ ───────────────────────────
-
-unsafe fn paint(u: &Ui, hdc: HDC) {
-    // Giao diện phẳng kiểu UniKey/EVKey: chỉ tô nền, phần còn lại là control native.
-    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-    GetClientRect(u.hwnd, &mut rc);
-    let bg = GetSysColorBrush(COLOR_BTNFACE);
-    FillRect(hdc, &rc, bg);
-}
-
 // ─────────────────────────── window proc ───────────────────────────
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -> isize {
@@ -2155,36 +2134,80 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
         WM_PAINT => {
             let mut ps: PAINTSTRUCT = std::mem::zeroed();
             let hdc = BeginPaint(hwnd, &mut ps);
-            with_ui(|u| unsafe { paint(u, hdc) });
+            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            GetClientRect(hwnd, &mut rc);
+            FillRect(hdc, &rc, GetSysColorBrush(COLOR_BTNFACE));
             EndPaint(hwnd, &ps);
             0
         }
         WM_CTLCOLORSTATIC => {
             let hdc = wp as HDC;
+            let ctrl = lp as HWND;
             SetBkMode(hdc, TRANSPARENT);
+            let is_link = with_ui(|u| ctrl == u.lnk_home).unwrap_or(false);
+            if is_link {
+                SetTextColor(hdc, 0x00CC_6600); // RGB(0, 102, 204)
+            } else {
+                SetTextColor(hdc, 0x001E_1E1E);
+            }
             GetSysColorBrush(COLOR_BTNFACE) as isize
+        }
+        WM_SETCURSOR => {
+            let ctrl = wp as HWND;
+            let is_link = with_ui(|u| ctrl == u.lnk_home).unwrap_or(false);
+            if is_link {
+                SetCursor(LoadCursorW(0, 32649u16 as usize as *const u16)); // IDC_HAND
+                return 1;
+            }
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_DRAWITEM => {
+            if lp != 0 {
+                let dis = &*(lp as *const DRAWITEMSTRUCT);
+                with_ui(|u| unsafe { draw_icon_button(u, dis) });
+                return 1;
+            }
+            0
         }
         WM_COMMAND => {
             let id = wp & 0xFFFF;
+            log_ui(&format!("WM_COMMAND id={id}"));
             with_ui(|u| unsafe {
                 match id {
                     ID_BTN_HELP => show_help(hwnd),
                     ID_BTN_ABOUT => show_about(hwnd),
                     ID_BTN_DEFAULTS => reset_defaults(u),
                     ID_BTN_SHORTCUTS => open_shortcuts_dialog(hwnd),
-                    ID_BTN_MIN => {
-                        ShowWindow(hwnd, SW_MINIMIZE);
+                    ID_BTN_METHOD_OPTS => {
+                        let s = settings::update_and_save(|s| s.method = s.method.next());
+                        sync_controls(u);
+                        if s.notify {
+                            show_balloon(u, &format!("Kiểu gõ: {}", s.method.name()));
+                        }
                     }
+                    ID_BTN_COLLAPSE => set_collapsed(u, !u.collapsed),
                     ID_BTN_CLOSE => hide_window(u),
                     ID_BTN_EXIT => {
                         u.quitting = true;
                         PostMessageW(hwnd, WM_CLOSE, 0, 0);
                     }
-                    ID_CHK_ENABLED
+                    ID_LNK_HOME => {
+                        ShellExecuteW(
+                            hwnd,
+                            wide("open").as_ptr(),
+                            wide(REPO_URL).as_ptr(),
+                            std::ptr::null(),
+                            std::ptr::null(),
+                            SW_SHOW,
+                        );
+                    }
+                    ID_RAD_CTRL_SHIFT
+                    | ID_RAD_ALT_Z
                     | ID_CHK_FREE
+                    | ID_CHK_TONE_MODERN
+                    | ID_CHK_CLIPBOARD
                     | ID_CHK_SPELL
                     | ID_CHK_AUTOCORRECT
-                    | ID_CHK_CLIPBOARD
                     | ID_CHK_NOTIFY
                     | ID_CHK_WARN
                     | ID_CHK_SHORTCUTS
@@ -2195,9 +2218,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                     | ID_CHK_VI
                     | ID_CHK_SLEEP
                     | ID_CMB_ENCODING
-                    | ID_CMB_METHOD
-                    | ID_CMB_SWITCH
-                    | ID_CMB_TONE => apply_from_controls(u),
+                    | ID_CMB_METHOD => apply_from_controls(u),
                     _ => {}
                 }
             });
@@ -2212,9 +2233,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                     sync_controls(u);
                 }
                 if let Some(message) = settings::take_notification() {
-                    show_balloon(u, &message);
+                    if settings::get().warn_switch {
+                        MessageBeep(0xFFFF_FFFF);
+                    }
+                    if settings::get().notify {
+                        show_balloon(u, &message);
+                    }
                 }
-                // Tự chuẩn hoá clipboard khi người dùng bật tuỳ chọn.
                 let seq = GetClipboardSequenceNumber();
                 if u.clip_seq == 0 {
                     u.clip_seq = seq;
@@ -2230,11 +2255,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
         WM_TRAY => {
             let event = (lp & 0xFFFF) as usize;
             const WM_LBUTTONUP: usize = 0x0202;
-            const WM_LBUTTONDBLCLK: usize = 0x0203;
             const WM_RBUTTONUP: usize = 0x0205;
             match event {
-                WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
-                    with_ui(|u| unsafe { toggle_window(u) });
+                WM_LBUTTONUP => {
+                    with_ui(|u| unsafe { tray_toggle_language(u) });
                 }
                 WM_RBUTTONUP => {
                     with_ui(|u| unsafe { show_tray_menu(u) });
@@ -2263,6 +2287,27 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                     Shell_NotifyIconW(NIM_DELETE, &d);
                     u.tray_added = false;
                 }
+                for ic in [
+                    u.icon_on,
+                    u.icon_off,
+                    u.gly_close,
+                    u.gly_exit,
+                    u.gly_up,
+                    u.gly_down,
+                    u.gly_help,
+                    u.gly_about,
+                    u.gly_reset,
+                ] {
+                    if ic != 0 {
+                        DestroyIcon(ic);
+                    }
+                }
+                if u.font != 0 {
+                    DeleteObject(u.font);
+                }
+                if u.font_link != 0 {
+                    DeleteObject(u.font_link);
+                }
             });
             PostQuitMessage(0);
             0
@@ -2276,7 +2321,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
 pub fn run() {
     unsafe {
         SetProcessDPIAware();
-        // Chỉ một bản chạy: bản thứ hai sẽ gọi bản đầu hiện bảng cài đặt.
         let guard_name = wide("RustKey_SingleInstance_Mutex");
         CreateMutexW(std::ptr::null(), 0, guard_name.as_ptr());
         if GetLastError() == ERROR_ALREADY_EXISTS {
@@ -2288,17 +2332,19 @@ pub fn run() {
             return;
         }
 
-        let hinst = GetModuleHandleW(std::ptr::null());
+        let _ = std::fs::remove_file(settings::config_dir().join("ui.log"));
+        log_ui(&format!("start pid={}", std::process::id()));
 
+        let hinst = GetModuleHandleW(std::ptr::null());
         let cls = class_name();
         let wc = WNDCLASSW {
-            style: 0x0002 | 0x0001, // CS_HREDRAW | CS_VREDRAW
+            style: 0x0002 | 0x0001,
             lpfn_wnd_proc: Some(wnd_proc),
             cb_cls_extra: 0,
             cb_wnd_extra: 0,
             h_instance: hinst,
             h_icon: 0,
-            h_cursor: LoadCursorW(0, 32512u16 as usize as *const u16), // IDC_ARROW
+            h_cursor: LoadCursorW(0, 32512u16 as usize as *const u16),
             hbr_background: GetSysColorBrush(COLOR_BTNFACE),
             lpsz_menu_name: std::ptr::null(),
             lpsz_class_name: cls.as_ptr(),
@@ -2327,39 +2373,30 @@ pub fn run() {
             d
         };
         let sc = |v: i32| (v * dpi + 48) / 96;
-
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
 
-        // Vùng nội dung cố định; quy đổi ra kích thước cửa sổ (gồm viền + tiêu đề).
         let mut wr = RECT {
             left: 0,
             top: 0,
             right: sc(CLIENT_W),
-            bottom: sc(CLIENT_H),
+            bottom: sc(CLIENT_H_EXPANDED),
         };
         AdjustWindowRect(&mut wr, style, 0);
         let win_w = wr.right - wr.left;
         let win_h = wr.bottom - wr.top;
 
-        let s = settings::get();
-        let title = wide(t(
-            s.vietnamese_ui,
-            "RustKey — Bộ gõ tiếng Việt",
-            "RustKey — Vietnamese Input Method",
-        ));
         let hwnd = CreateWindowExW(
-            WS_EX_TOOLWINDOW,
+            WS_EX_APPWINDOW,
             cls.as_ptr(),
-            title.as_ptr(),
+            wide("RustKey 1.1.0").as_ptr(),
             style,
-            // giữa màn hình
             {
                 let dc = GetDC(0);
-                let sw = GetDeviceCaps(dc, 8 /* HORZRES */);
+                let sw = GetDeviceCaps(dc, 8);
                 ReleaseDC(0, dc);
                 ((sw - win_w) / 2).max(0)
             },
-            sc(90),
+            sc(70),
             win_w,
             win_h,
             0,
@@ -2368,16 +2405,11 @@ pub fn run() {
             std::ptr::null_mut(),
         );
         if hwnd == 0 {
-            MessageBoxW(
-                0,
-                wide("Không tạo được cửa sổ.").as_ptr(),
-                wide("RustKey").as_ptr(),
-                0x10,
-            );
+            MessageBoxW(0, wide("Không tạo được cửa sổ.").as_ptr(), wide("RustKey").as_ptr(), 0x10);
             return;
         }
 
-        let ui = build_ui(hwnd);
+        let ui = build_ui(hwnd, dpi);
         {
             let mut guard = match UI.lock() {
                 Ok(g) => g,

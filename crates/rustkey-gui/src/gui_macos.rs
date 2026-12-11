@@ -1,4 +1,4 @@
-//! RustKey GUI — bản macOS: icon trên thanh menu + bảng cài đặt native (AppKit).
+//! RustKey GUI — bản macOS: icon trên thanh menu + bảng cài đặt native (AppKit) kiểu UniKey 4.6.
 //!
 //! Dùng AppKit trực tiếp qua Objective-C runtime, không cần crate ngoài.
 
@@ -26,7 +26,10 @@ extern "C" {
 #[link(name = "AppKit", kind = "framework")]
 extern "C" {
     fn NSApplicationLoad() -> bool;
+    fn NSBeep();
 }
+
+const REPO_URL: &str = "https://github.com/TuanNam102/RustKey";
 
 fn sel(name: &str) -> Sel {
     let c = CString::new(name).unwrap();
@@ -48,6 +51,24 @@ unsafe fn send0(recv: Id, name: &str) -> Id {
 unsafe fn send_id(recv: Id, name: &str, a: Id) -> Id {
     let f: unsafe extern "C" fn(Id, Sel, Id) -> Id = std::mem::transmute(objc_msgSend as *const ());
     f(recv, sel(name), a)
+}
+
+unsafe fn send_id_id(recv: Id, name: &str, a: Id, b: Id) -> Id {
+    let f: unsafe extern "C" fn(Id, Sel, Id, Id) -> Id =
+        std::mem::transmute(objc_msgSend as *const ());
+    f(recv, sel(name), a, b)
+}
+
+unsafe fn send_bool_id_id(recv: Id, name: &str, a: Id, b: Id) -> bool {
+    let f: unsafe extern "C" fn(Id, Sel, Id, Id) -> i8 =
+        std::mem::transmute(objc_msgSend as *const ());
+    f(recv, sel(name), a, b) != 0
+}
+
+unsafe fn send_bool_sel(recv: Id, name: &str, s: Sel) -> bool {
+    let f: unsafe extern "C" fn(Id, Sel, Sel) -> i8 =
+        std::mem::transmute(objc_msgSend as *const ());
+    f(recv, sel(name), s) != 0
 }
 
 unsafe fn send_void_id(recv: Id, name: &str, a: Id) {
@@ -78,6 +99,12 @@ unsafe fn send_i64(recv: Id, name: &str) -> i64 {
 unsafe fn send_id_f64(recv: Id, name: &str, a: f64) -> Id {
     let f: unsafe extern "C" fn(Id, Sel, f64) -> Id = std::mem::transmute(objc_msgSend as *const ());
     f(recv, sel(name), a)
+}
+
+unsafe fn send_color(r: f64, g: f64, b: f64, a: f64) -> Id {
+    let f: unsafe extern "C" fn(Id, Sel, f64, f64, f64, f64) -> Id =
+        std::mem::transmute(objc_msgSend as *const ());
+    f(class("NSColor"), sel("colorWithRed:green:blue:alpha:"), r, g, b, a)
 }
 
 unsafe fn send_init_menu_item(recv: Id, name: &str, title: Id, action: Sel, key: Id) -> Id {
@@ -131,14 +158,15 @@ struct NSSize {
     h: f64,
 }
 
-const CONTENT_W: f64 = 520.0;
-const CONTENT_H: f64 = 424.0;
+const CONTENT_W: f64 = 516.0;
+const CONTENT_H_EXPANDED: f64 = 492.0;
+const CONTENT_H_COLLAPSED: f64 = 192.0;
 
-/// Đổi toạ độ "tính từ trên xuống" (kiểu Win32) sang gốc dưới-trái của AppKit.
-fn r(x: f64, top: f64, w: f64, h: f64) -> NSRect {
+/// Đổi toạ độ "tính từ trên xuống" sang gốc dưới-trái của AppKit với chiều cao cửa sổ cho trước.
+fn r_in(total_h: f64, x: f64, top: f64, w: f64, h: f64) -> NSRect {
     NSRect {
         x,
-        y: CONTENT_H - top - h,
+        y: total_h - top - h,
         w,
         h,
     }
@@ -171,12 +199,7 @@ unsafe fn alloc_rect_pulls_down(cls: Id, rect: NSRect) -> Id {
     let alloc: unsafe extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as *const ());
     let init: unsafe extern "C" fn(Id, Sel, NSRect, i8) -> Id =
         std::mem::transmute(objc_msgSend as *const ());
-    init(
-        alloc(cls, sel("alloc")),
-        sel("initWithFrame:pullsDown:"),
-        rect,
-        0,
-    )
+    init(alloc(cls, sel("alloc")), sel("initWithFrame:pullsDown:"), rect, 0)
 }
 
 unsafe fn make_window(rect: NSRect, style: u64) -> Id {
@@ -205,6 +228,31 @@ unsafe fn make_button(title: &str, target: Id, action: &str) -> Id {
     )
 }
 
+unsafe fn set_symbol_icon(btn: Id, symbol: &str, r: f64, g: f64, b: f64) {
+    let img_cls = class("NSImage");
+    if !send_bool_sel(
+        img_cls,
+        "respondsToSelector:",
+        sel("imageWithSystemSymbolName:accessibilityDescription:"),
+    ) {
+        return;
+    }
+    let img = send_id_id(
+        img_cls,
+        "imageWithSystemSymbolName:accessibilityDescription:",
+        nsstring(symbol),
+        std::ptr::null_mut(),
+    );
+    if !img.is_null() {
+        send_void_id(btn, "setImage:", img);
+        send_void_long(btn, "setImagePosition:", 2); // NSImageLeft
+        if send_bool_sel(btn, "respondsToSelector:", sel("setContentTintColor:")) {
+            let color = send_color(r, g, b, 1.0);
+            send_void_id(btn, "setContentTintColor:", color);
+        }
+    }
+}
+
 fn t(vi: bool, vi_text: &'static str, en_text: &'static str) -> &'static str {
     if vi {
         vi_text
@@ -221,13 +269,6 @@ fn encoding_label(e: Encoding, vi: bool) -> &'static str {
     }
 }
 
-fn tone_label(style: ToneStyle, vi: bool) -> &'static str {
-    match style {
-        ToneStyle::Traditional => t(vi, "Cổ điển", "Traditional"),
-        ToneStyle::Modern => t(vi, "Kiểu mới", "Modern"),
-    }
-}
-
 // ─────────────────────────── trạng thái menu ───────────────────────────
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -237,6 +278,7 @@ enum Item {
     Vni,
     Sleep,
     Autostart,
+    Clipboard,
     OpenSettings,
     Quit,
 }
@@ -244,6 +286,7 @@ enum Item {
 static ITEMS: Mutex<Vec<(usize, Item)>> = Mutex::new(Vec::new());
 static STATUS_ITEM: Mutex<usize> = Mutex::new(0);
 static TARGET: Mutex<usize> = Mutex::new(0);
+static CLIP_CHANGE_COUNT: Mutex<i64> = Mutex::new(0);
 
 fn remember(item: Id, kind: Item) {
     let mut g = match ITEMS.lock() {
@@ -260,7 +303,6 @@ fn target() -> Id {
     }
 }
 
-/// Cập nhật dấu tick + chữ trên thanh menu theo cấu hình hiện tại.
 fn refresh() {
     let s = settings::get();
     let g = match ITEMS.lock() {
@@ -278,13 +320,12 @@ fn refresh() {
             Item::Vni => s.method == Method::Vni,
             Item::Sleep => s.auto_sleep,
             Item::Autostart => s.autostart,
-            Item::OpenSettings | Item::Quit => false,
+            Item::Clipboard | Item::OpenSettings | Item::Quit => false,
         };
         unsafe { send_void_long(item, "setState:", if on { 1 } else { 0 }) };
     }
     drop(g);
 
-    // Chữ/tooltip cho icon trên thanh menu
     let status = match STATUS_ITEM.lock() {
         Ok(g) => *g,
         Err(p) => *p.into_inner(),
@@ -311,10 +352,31 @@ fn refresh() {
     }
 }
 
+unsafe fn normalize_clipboard_macos() {
+    let pb = send0(class("NSPasteboard"), "generalPasteboard");
+    if pb.is_null() {
+        return;
+    }
+    let ty = nsstring("public.utf8-plain-text");
+    let raw = send_id(pb, "stringForType:", ty);
+    if raw.is_null() {
+        return;
+    }
+    let text = nsstring_to_string(raw);
+    let normalized = settings::normalize_unicode(&text);
+    if normalized != text {
+        send0(pb, "clearContents");
+        let _ = send_bool_id_id(pb, "setString:forType:", nsstring(&normalized), ty);
+    }
+}
+
 fn clicked(kind: Item) {
     match kind {
         Item::Enabled => {
-            settings::update_and_save(|s| s.enabled = !s.enabled);
+            let s = settings::update_and_save(|s| s.enabled = !s.enabled);
+            if s.warn_switch {
+                unsafe { NSBeep() };
+            }
         }
         Item::Telex => {
             settings::update_and_save(|s| s.method = Method::Telex);
@@ -330,6 +392,7 @@ fn clicked(kind: Item) {
             platform::set_autostart(on);
             settings::update_and_save(|s| s.autostart = on);
         }
+        Item::Clipboard => unsafe { normalize_clipboard_macos() },
         Item::OpenSettings => unsafe { show_window() },
         Item::Quit => std::process::exit(0),
     }
@@ -345,11 +408,29 @@ struct TextEntry {
     en: &'static str,
 }
 
+struct PositionedView {
+    ptr: usize,
+    x: f64,
+    top: f64,
+    w: f64,
+    h: f64,
+    collapsible: bool,
+}
+
 struct WindowUi {
     window: usize,
+    collapsed: bool,
     checks: Vec<(usize, i64)>,
     popups: Vec<(usize, i64)>,
+    rad_ctrl_shift: usize,
+    rad_alt_z: usize,
     shortcuts_off: usize,
+    btn_collapse: usize,
+    btn_help: usize,
+    btn_about: usize,
+    btn_defaults: usize,
+    lnk_home: usize,
+    views: Vec<PositionedView>,
     texts: Vec<TextEntry>,
 }
 
@@ -382,19 +463,23 @@ unsafe fn set_title(texts: &mut Vec<TextEntry>, ptr: Id, vi: bool, a: &'static s
     });
 }
 
-unsafe fn set_label(
-    texts: &mut Vec<TextEntry>,
-    ptr: Id,
-    _vi: bool,
-    a: &'static str,
-    b: &'static str,
-) {
-    // Nội dung đặt sẵn ở nơi tạo; chỉ ghi nhận để dịch lại.
+unsafe fn set_label(texts: &mut Vec<TextEntry>, ptr: Id, a: &'static str, b: &'static str) {
     texts.push(TextEntry {
         ptr: ptr as usize,
         is_title: false,
         vi: a,
         en: b,
+    });
+}
+
+fn track(views: &mut Vec<PositionedView>, ptr: Id, x: f64, top: f64, w: f64, h: f64, collapsible: bool) {
+    views.push(PositionedView {
+        ptr: ptr as usize,
+        x,
+        top,
+        w,
+        h,
+        collapsible,
     });
 }
 
@@ -410,6 +495,16 @@ unsafe fn make_box(content: Id, rect: NSRect, font: Id) -> Id {
 unsafe fn make_check(content: Id, rect: NSRect, tag: i64, tg: Id, font: Id) -> Id {
     let b = make_button("", tg, "onCheck:");
     send_void_long(b, "setButtonType:", 3); // NSSwitchButton
+    send_void_id(b, "setFont:", font);
+    send_rect(b, "setFrame:", rect);
+    send_void_long(b, "setTag:", tag);
+    send_void_id(content, "addSubview:", b);
+    b
+}
+
+unsafe fn make_radio(content: Id, rect: NSRect, title: &str, tag: i64, tg: Id, font: Id) -> Id {
+    let b = make_button(title, tg, "onRadio:");
+    send_void_long(b, "setButtonType:", 4); // NSRadioButton
     send_void_id(b, "setFont:", font);
     send_rect(b, "setFrame:", rect);
     send_void_long(b, "setTag:", tag);
@@ -435,11 +530,7 @@ unsafe fn make_label(content: Id, rect: NSRect, font: Id, text: &str) -> Id {
 }
 
 unsafe fn make_wrap_label(content: Id, rect: NSRect, font: Id, text: &str) -> Id {
-    let l = send_id(
-        class("NSTextField"),
-        "wrappingLabelWithString:",
-        nsstring(text),
-    );
+    let l = send_id(class("NSTextField"), "wrappingLabelWithString:", nsstring(text));
     send_void_id(l, "setFont:", font);
     send_rect(l, "setFrame:", rect);
     send_void_id(content, "addSubview:", l);
@@ -468,287 +559,221 @@ unsafe fn build_window() {
     let s = settings::get();
     let vi = s.vietnamese_ui;
     let tg = target();
+    let h = CONTENT_H_EXPANDED;
 
     let win = make_window(
-        NSRect {
-            x: 0.0,
-            y: 0.0,
-            w: CONTENT_W,
-            h: CONTENT_H,
-        },
+        NSRect { x: 0.0, y: 0.0, w: CONTENT_W, h },
         1 | 2 | 4, // titled | closable | miniaturizable
     );
     send_void_bool(win, "setReleasedWhenClosed:", false);
-    send_void_id(
-        win,
-        "setTitle:",
-        nsstring(t(
-            vi,
-            "RustKey — Bộ gõ tiếng Việt",
-            "RustKey — Vietnamese Input Method",
-        )),
-    );
 
     let content = send0(win, "contentView");
     let font = send_id_f64(class("NSFont"), "systemFontOfSize:", 12.0);
     let bold = send_id_f64(class("NSFont"), "boldSystemFontOfSize:", 12.0);
-    let small = send_id_f64(class("NSFont"), "systemFontOfSize:", 11.0);
 
     let mut texts: Vec<TextEntry> = Vec::new();
     let mut checks: Vec<(usize, i64)> = Vec::new();
     let mut popups: Vec<(usize, i64)> = Vec::new();
+    let mut views: Vec<PositionedView> = Vec::new();
 
-    // ── Cột trái: Bộ gõ ────────────────────────────────────────────────
-    let g1 = make_box(content, r(12.0, 12.0, 244.0, 148.0), bold);
-    set_title(&mut texts, g1, vi, "Bộ gõ", "Input");
+    // ── Nhóm "Điều khiển" ─────────────────────────────────────────────
+    let g1 = make_box(content, r_in(h, 12.0, 10.0, 372.0, 124.0), bold);
+    set_title(&mut texts, g1, vi, "Điều khiển", "Control");
+    track(&mut views, g1, 12.0, 10.0, 372.0, 124.0, false);
 
-    let chk_enabled = make_check(content, r(24.0, 30.0, 220.0, 20.0), 10, tg, font);
-    set_title(
-        &mut texts,
-        chk_enabled,
-        vi,
-        "Bật bộ gõ tiếng Việt",
-        "Enable Vietnamese input",
-    );
-    checks.push((chk_enabled as usize, 10));
+    let l_enc = make_label(content, r_in(h, 24.0, 34.0, 86.0, 18.0), font, t(vi, "Bảng mã:", "Character set:"));
+    set_label(&mut texts, l_enc, "Bảng mã:", "Character set:");
+    track(&mut views, l_enc, 24.0, 34.0, 86.0, 18.0, false);
 
-    let l_enc = make_label(content, r(24.0, 58.0, 80.0, 18.0), font, t(vi, "Bảng mã:", "Encoding:"));
-    set_label(&mut texts, l_enc, vi, "Bảng mã:", "Encoding:");
-    let enc_items: Vec<&str> = Encoding::all()
-        .iter()
-        .map(|&e| encoding_label(e, vi))
-        .collect();
-    let enc_sel = Encoding::all()
-        .iter()
-        .position(|&e| e == s.encoding)
-        .unwrap_or(0) as i64;
-    let cmb_enc = make_popup(content, r(106.0, 54.0, 138.0, 24.0), 30, tg, font);
+    let enc_items: Vec<&str> = Encoding::all().iter().map(|&e| encoding_label(e, vi)).collect();
+    let enc_sel = Encoding::all().iter().position(|&e| e == s.encoding).unwrap_or(0) as i64;
+    let cmb_enc = make_popup(content, r_in(h, 114.0, 29.0, 254.0, 24.0), 30, tg, font);
     fill_popup(cmb_enc, &enc_items, enc_sel);
     popups.push((cmb_enc as usize, 30));
+    track(&mut views, cmb_enc, 114.0, 29.0, 254.0, 24.0, false);
 
-    let l_method = make_label(content, r(24.0, 86.0, 80.0, 18.0), font, t(vi, "Kiểu gõ:", "Method:"));
-    set_label(&mut texts, l_method, vi, "Kiểu gõ:", "Method:");
+    let l_method = make_label(content, r_in(h, 24.0, 64.0, 86.0, 18.0), font, t(vi, "Kiểu gõ:", "Input method:"));
+    set_label(&mut texts, l_method, "Kiểu gõ:", "Input method:");
+    track(&mut views, l_method, 24.0, 64.0, 86.0, 18.0, false);
+
     let method_sel = if s.method == Method::Vni { 1 } else { 0 };
-    let cmb_method = make_popup(content, r(106.0, 82.0, 138.0, 24.0), 31, tg, font);
-    fill_popup(
-        cmb_method,
-        &[Method::Telex.name(), Method::Vni.name()],
-        method_sel,
-    );
+    let cmb_method = make_popup(content, r_in(h, 114.0, 59.0, 216.0, 24.0), 31, tg, font);
+    fill_popup(cmb_method, &[Method::Telex.name(), Method::Vni.name()], method_sel);
     popups.push((cmb_method as usize, 31));
+    track(&mut views, cmb_method, 114.0, 59.0, 216.0, 24.0, false);
 
-    let l_switch = make_label(content, r(24.0, 114.0, 80.0, 18.0), font, t(vi, "Phím chuyển:", "Switch key:"));
-    set_label(&mut texts, l_switch, vi, "Phím chuyển:", "Switch key:");
-    let switch_sel = SwitchKey::all()
-        .iter()
-        .position(|&k| k == s.switch_key)
-        .unwrap_or(0) as i64;
-    let cmb_switch = make_popup(content, r(106.0, 110.0, 138.0, 24.0), 32, tg, font);
-    fill_popup(
-        cmb_switch,
-        &[
-            SwitchKey::CtrlAltV.name(),
-            SwitchKey::CtrlAltSpace.name(),
-            SwitchKey::AltZ.name(),
-        ],
-        switch_sel,
-    );
-    popups.push((cmb_switch as usize, 32));
+    let btn_method_opts = make_push(content, r_in(h, 334.0, 59.0, 34.0, 24.0), 109, tg, font);
+    send_void_id(btn_method_opts, "setTitle:", nsstring("..."));
+    track(&mut views, btn_method_opts, 334.0, 59.0, 34.0, 24.0, false);
 
-    // ── Cột trái: Tuỳ chọn khác ───────────────────────────────────────
-    let g2 = make_box(content, r(12.0, 168.0, 244.0, 204.0), bold);
-    set_title(&mut texts, g2, vi, "Tuỳ chọn khác", "Other options");
+    let l_switch = make_label(content, r_in(h, 24.0, 96.0, 86.0, 18.0), font, t(vi, "Phím chuyển:", "Switch key:"));
+    set_label(&mut texts, l_switch, "Phím chuyển:", "Switch key:");
+    track(&mut views, l_switch, 24.0, 96.0, 86.0, 18.0, false);
 
-    let l_tone = make_label(content, r(24.0, 190.0, 100.0, 18.0), font, t(vi, "Đặt dấu thanh:", "Tone placement:"));
-    set_label(&mut texts, l_tone, vi, "Đặt dấu thanh:", "Tone placement:");
-    let tone_sel = if s.tone_style == ToneStyle::Modern { 1 } else { 0 };
-    let cmb_tone = make_popup(content, r(126.0, 186.0, 118.0, 24.0), 33, tg, font);
-    fill_popup(
-        cmb_tone,
-        &[
-            tone_label(ToneStyle::Traditional, vi),
-            tone_label(ToneStyle::Modern, vi),
-        ],
-        tone_sel,
-    );
-    popups.push((cmb_tone as usize, 33));
+    let rad_ctrl_shift = make_radio(content, r_in(h, 114.0, 94.0, 120.0, 20.0), "CTRL + SHIFT", 40, tg, font);
+    track(&mut views, rad_ctrl_shift, 114.0, 94.0, 120.0, 20.0, false);
+    let rad_alt_z = make_radio(content, r_in(h, 244.0, 94.0, 104.0, 20.0), "ALT + Z", 41, tg, font);
+    track(&mut views, rad_alt_z, 244.0, 94.0, 104.0, 20.0, false);
 
-    let chk_free = make_check(content, r(24.0, 216.0, 220.0, 20.0), 11, tg, font);
-    set_title(
-        &mut texts,
-        chk_free,
-        vi,
-        "Cho phép gõ tự do",
-        "Allow free typing",
-    );
-    checks.push((chk_free as usize, 11));
-
-    let chk_spell = make_check(content, r(24.0, 242.0, 220.0, 20.0), 12, tg, font);
-    set_title(
-        &mut texts,
-        chk_spell,
-        vi,
-        "Kiểm tra chính tả",
-        "Check spelling",
-    );
-    checks.push((chk_spell as usize, 12));
-
-    let chk_auto = make_check(content, r(24.0, 268.0, 220.0, 20.0), 13, tg, font);
-    set_title(
-        &mut texts,
-        chk_auto,
-        vi,
-        "Tự động sửa lỗi gõ",
-        "Auto-fix typos",
-    );
-    checks.push((chk_auto as usize, 13));
-
-    let chk_clip = make_check(content, r(24.0, 294.0, 220.0, 20.0), 14, tg, font);
-    set_title(
-        &mut texts,
-        chk_clip,
-        vi,
-        "Chuyển Clipboard sang Unicode",
-        "Convert clipboard to Unicode",
-    );
-    checks.push((chk_clip as usize, 14));
-
-    let chk_notify = make_check(content, r(24.0, 320.0, 220.0, 20.0), 15, tg, font);
-    set_title(
-        &mut texts,
-        chk_notify,
-        vi,
-        "Hiện thông báo khi đổi chế độ",
-        "Show mode notifications",
-    );
-    checks.push((chk_notify as usize, 15));
-
-    let chk_warn = make_check(content, r(24.0, 346.0, 220.0, 20.0), 16, tg, font);
-    set_title(
-        &mut texts,
-        chk_warn,
-        vi,
-        "Cảnh báo khi chuyển ngôn ngữ",
-        "Warn on language switch",
-    );
-    checks.push((chk_warn as usize, 16));
-
-    // ── Cột phải: Gõ tắt ──────────────────────────────────────────────
-    let g3 = make_box(content, r(264.0, 12.0, 244.0, 110.0), bold);
-    set_title(&mut texts, g3, vi, "Gõ tắt", "Text shortcuts");
-
-    let chk_sc = make_check(content, r(276.0, 32.0, 220.0, 20.0), 17, tg, font);
-    set_title(
-        &mut texts,
-        chk_sc,
-        vi,
-        "Cho phép gõ tắt",
-        "Enable text shortcuts",
-    );
-    checks.push((chk_sc as usize, 17));
-
-    let chk_sc_off = make_check(content, r(276.0, 58.0, 220.0, 20.0), 18, tg, font);
-    set_title(
-        &mut texts,
-        chk_sc_off,
-        vi,
-        "Gõ tắt cả khi tắt tiếng Việt",
-        "Shortcuts even when Vietnamese is off",
-    );
-    checks.push((chk_sc_off as usize, 18));
-
-    let btn_sc = make_push(content, r(276.0, 84.0, 130.0, 24.0), 103, tg, font);
-    set_title(&mut texts, btn_sc, vi, "Bảng gõ tắt…", "Shortcut table…");
-
-    // ── Cột phải: Hệ thống ────────────────────────────────────────────
-    let g4 = make_box(content, r(264.0, 130.0, 244.0, 242.0), bold);
-    set_title(&mut texts, g4, vi, "Hệ thống", "System");
-
-    let chk_start = make_check(content, r(276.0, 150.0, 220.0, 20.0), 19, tg, font);
-    set_title(
-        &mut texts,
-        chk_start,
-        vi,
-        "Hiện hội thoại khi khởi động",
-        "Show dialog on startup",
-    );
-    checks.push((chk_start as usize, 19));
-
-    let chk_autostart = make_check(content, r(276.0, 176.0, 220.0, 20.0), 20, tg, font);
-    set_title(
-        &mut texts,
-        chk_autostart,
-        vi,
-        "Khởi động cùng macOS",
-        "Start with macOS",
-    );
-    checks.push((chk_autostart as usize, 20));
-
-    let chk_perapp = make_check(content, r(276.0, 202.0, 220.0, 20.0), 21, tg, font);
-    set_title(
-        &mut texts,
-        chk_perapp,
-        vi,
-        "Ghi nhớ theo ứng dụng",
-        "Remember per application",
-    );
-    checks.push((chk_perapp as usize, 21));
-
-    let chk_vi = make_check(content, r(276.0, 228.0, 220.0, 20.0), 22, tg, font);
-    set_title(
-        &mut texts,
-        chk_vi,
-        vi,
-        "Giao diện tiếng Việt",
-        "Vietnamese interface",
-    );
-    checks.push((chk_vi as usize, 22));
-
-    let chk_sleep = make_check(content, r(276.0, 254.0, 220.0, 20.0), 23, tg, font);
-    set_title(
-        &mut texts,
-        chk_sleep,
-        vi,
-        "Ngủ đông khi chơi game",
-        "Sleep when a game is fullscreen",
-    );
-    checks.push((chk_sleep as usize, 23));
-
-    let note_vi = "Phím tắt:\nCtrl+Alt+M — đổi Telex/VNI\nCtrl+Alt+G — ngủ đông khi chơi game\nCtrl+Alt+S — mở bảng cài đặt";
-    let note_en = "Hotkeys:\nCtrl+Alt+M — Telex/VNI\nCtrl+Alt+G — game sleep\nCtrl+Alt+S — open settings";
-    let note = make_wrap_label(content, r(276.0, 284.0, 220.0, 74.0), small, t(vi, note_vi, note_en));
-    set_label(&mut texts, note, vi, note_vi, note_en);
-
-    // ── Nút dưới cùng ─────────────────────────────────────────────────
-    let btn_help = make_push(content, r(12.0, 384.0, 72.0, 28.0), 100, tg, font);
-    set_title(&mut texts, btn_help, vi, "Trợ giúp", "Help");
-    let btn_about = make_push(content, r(90.0, 384.0, 84.0, 28.0), 101, tg, font);
-    set_title(&mut texts, btn_about, vi, "Giới thiệu", "About");
-    let btn_defaults = make_push(content, r(180.0, 384.0, 80.0, 28.0), 102, tg, font);
-    set_title(&mut texts, btn_defaults, vi, "Mặc định", "Defaults");
-    let btn_min = make_push(content, r(264.0, 384.0, 84.0, 28.0), 104, tg, font);
-    set_title(&mut texts, btn_min, vi, "Thu nhỏ", "Minimize");
-    let btn_close = make_push(content, r(354.0, 384.0, 76.0, 28.0), 105, tg, font);
+    // ── Nút bên phải: Đóng / Kết thúc / Thu nhỏ ───────────────────────
+    let btn_close = make_push(content, r_in(h, 396.0, 18.0, 108.0, 32.0), 105, tg, font);
     set_title(&mut texts, btn_close, vi, "Đóng", "Close");
-    let btn_exit = make_push(content, r(436.0, 384.0, 72.0, 28.0), 106, tg, bold);
-    set_title(&mut texts, btn_exit, vi, "Thoát", "Exit");
+    set_symbol_icon(btn_close, "checkmark", 0.45, 0.76, 0.20);
+    track(&mut views, btn_close, 396.0, 18.0, 108.0, 32.0, false);
+
+    let btn_exit = make_push(content, r_in(h, 396.0, 58.0, 108.0, 32.0), 106, tg, font);
+    set_title(&mut texts, btn_exit, vi, "Kết thúc", "Exit");
+    set_symbol_icon(btn_exit, "rectangle.portrait.and.arrow.right", 0.82, 0.24, 0.24);
+    track(&mut views, btn_exit, 396.0, 58.0, 108.0, 32.0, false);
+
+    let btn_collapse = make_push(content, r_in(h, 396.0, 98.0, 108.0, 32.0), 104, tg, font);
+    send_void_id(btn_collapse, "setTitle:", nsstring(t(vi, "Thu nhỏ", "Less")));
+    set_symbol_icon(btn_collapse, "arrow.up", 0.15, 0.60, 0.88);
+    track(&mut views, btn_collapse, 396.0, 98.0, 108.0, 32.0, false);
+
+    // ── Nhóm "Tùy chọn khác" ──────────────────────────────────────────
+    let g2 = make_box(content, r_in(h, 12.0, 144.0, 492.0, 144.0), bold);
+    set_title(&mut texts, g2, vi, "Tùy chọn khác", "Other options");
+    track(&mut views, g2, 12.0, 144.0, 492.0, 144.0, true);
+
+    let chk_free = make_check(content, r_in(h, 24.0, 168.0, 234.0, 20.0), 11, tg, font);
+    set_title(&mut texts, chk_free, vi, "Cho phép gõ tự do", "Allow free typing");
+    checks.push((chk_free as usize, 11));
+    track(&mut views, chk_free, 24.0, 168.0, 234.0, 20.0, true);
+
+    let chk_tone = make_check(content, r_in(h, 24.0, 198.0, 234.0, 20.0), 24, tg, font);
+    set_title(&mut texts, chk_tone, vi, "Đặt dấu oà, uý (thay vì òa, úy)", "Modern tone (oà, uý instead of òa, úy)");
+    checks.push((chk_tone as usize, 24));
+    track(&mut views, chk_tone, 24.0, 198.0, 234.0, 20.0, true);
+
+    let chk_clip = make_check(content, r_in(h, 24.0, 228.0, 234.0, 20.0), 14, tg, font);
+    set_title(&mut texts, chk_clip, vi, "Luôn sử dụng clipboard cho unicode", "Always use clipboard for Unicode");
+    checks.push((chk_clip as usize, 14));
+    track(&mut views, chk_clip, 24.0, 228.0, 234.0, 20.0, true);
+
+    let chk_spell = make_check(content, r_in(h, 264.0, 168.0, 234.0, 20.0), 12, tg, font);
+    set_title(&mut texts, chk_spell, vi, "Bật kiểm tra chính tả", "Enable spell checking");
+    checks.push((chk_spell as usize, 12));
+    track(&mut views, chk_spell, 264.0, 168.0, 234.0, 20.0, true);
+
+    let chk_auto = make_check(content, r_in(h, 264.0, 198.0, 234.0, 20.0), 13, tg, font);
+    set_title(&mut texts, chk_auto, vi, "Tự động khôi phục phím với từ sai", "Auto-restore keys for wrong words");
+    checks.push((chk_auto as usize, 13));
+    track(&mut views, chk_auto, 264.0, 198.0, 234.0, 20.0, true);
+
+    let chk_notify = make_check(content, r_in(h, 264.0, 228.0, 234.0, 20.0), 15, tg, font);
+    set_title(&mut texts, chk_notify, vi, "Hiện thông báo phản hồi", "Show feedback notifications");
+    checks.push((chk_notify as usize, 15));
+    track(&mut views, chk_notify, 264.0, 228.0, 234.0, 20.0, true);
+
+    let chk_warn = make_check(content, r_in(h, 264.0, 258.0, 234.0, 20.0), 16, tg, font);
+    set_title(&mut texts, chk_warn, vi, "Bật chuông khi chuyển ngôn ngữ", "Beep on language switch");
+    checks.push((chk_warn as usize, 16));
+    track(&mut views, chk_warn, 264.0, 258.0, 234.0, 20.0, true);
+
+    // ── Nhóm "Tùy chọn gõ tắt" ────────────────────────────────────────
+    let g3 = make_box(content, r_in(h, 12.0, 296.0, 248.0, 142.0), bold);
+    set_title(&mut texts, g3, vi, "Tùy chọn gõ tắt", "Macro options");
+    track(&mut views, g3, 12.0, 296.0, 248.0, 142.0, true);
+
+    let chk_sc = make_check(content, r_in(h, 24.0, 318.0, 228.0, 20.0), 17, tg, font);
+    set_title(&mut texts, chk_sc, vi, "Cho phép gõ tắt", "Enable macro");
+    checks.push((chk_sc as usize, 17));
+    track(&mut views, chk_sc, 24.0, 318.0, 228.0, 20.0, true);
+
+    let chk_sc_off = make_check(content, r_in(h, 24.0, 346.0, 228.0, 20.0), 18, tg, font);
+    set_title(&mut texts, chk_sc_off, vi, "Cho phép gõ tắt cả khi tắt tiếng Việt", "Allow macros when Vietnamese is off");
+    checks.push((chk_sc_off as usize, 18));
+    track(&mut views, chk_sc_off, 24.0, 346.0, 228.0, 20.0, true);
+
+    let btn_sc = make_push(content, r_in(h, 38.0, 386.0, 196.0, 30.0), 103, tg, font);
+    set_title(&mut texts, btn_sc, vi, "Bảng gõ tắt...", "Macro table...");
+    track(&mut views, btn_sc, 38.0, 386.0, 196.0, 30.0, true);
+
+    // ── Nhóm "Hệ thống" ───────────────────────────────────────────────
+    let g4 = make_box(content, r_in(h, 268.0, 296.0, 236.0, 142.0), bold);
+    set_title(&mut texts, g4, vi, "Hệ thống", "System");
+    track(&mut views, g4, 268.0, 296.0, 236.0, 142.0, true);
+
+    let chk_start = make_check(content, r_in(h, 280.0, 316.0, 216.0, 20.0), 19, tg, font);
+    set_title(&mut texts, chk_start, vi, "Bật hội thoại này khi khởi động", "Show this dialog on startup");
+    checks.push((chk_start as usize, 19));
+    track(&mut views, chk_start, 280.0, 316.0, 216.0, 20.0, true);
+
+    let chk_autostart = make_check(content, r_in(h, 280.0, 339.0, 216.0, 20.0), 20, tg, font);
+    set_title(&mut texts, chk_autostart, vi, "Khởi động cùng macOS", "Start with macOS");
+    checks.push((chk_autostart as usize, 20));
+    track(&mut views, chk_autostart, 280.0, 339.0, 216.0, 20.0, true);
+
+    let chk_perapp = make_check(content, r_in(h, 280.0, 362.0, 216.0, 20.0), 21, tg, font);
+    set_title(&mut texts, chk_perapp, vi, "Bật/Tắt theo từng ứng dụng", "Per-application input state");
+    checks.push((chk_perapp as usize, 21));
+    track(&mut views, chk_perapp, 280.0, 362.0, 216.0, 20.0, true);
+
+    let chk_vi = make_check(content, r_in(h, 280.0, 385.0, 216.0, 20.0), 22, tg, font);
+    send_void_id(chk_vi, "setTitle:", nsstring("Vietnamese interface"));
+    checks.push((chk_vi as usize, 22));
+    track(&mut views, chk_vi, 280.0, 385.0, 216.0, 20.0, true);
+
+    let chk_sleep = make_check(content, r_in(h, 280.0, 408.0, 216.0, 20.0), 23, tg, font);
+    set_title(&mut texts, chk_sleep, vi, "Ngủ đông khi chơi game", "Sleep in fullscreen games");
+    checks.push((chk_sleep as usize, 23));
+    track(&mut views, chk_sleep, 280.0, 408.0, 216.0, 20.0, true);
+
+    // ── Thanh dưới cùng ───────────────────────────────────────────────
+    let btn_help = make_push(content, r_in(h, 12.0, 448.0, 106.0, 32.0), 100, tg, font);
+    set_title(&mut texts, btn_help, vi, "Hướng dẫn", "Help");
+    set_symbol_icon(btn_help, "book.fill", 0.78, 0.25, 0.30);
+
+    let btn_about = make_push(content, r_in(h, 126.0, 448.0, 106.0, 32.0), 101, tg, font);
+    set_title(&mut texts, btn_about, vi, "Thông tin", "About");
+    set_symbol_icon(btn_about, "info.circle.fill", 0.12, 0.58, 0.90);
+
+    let btn_defaults = make_push(content, r_in(h, 240.0, 448.0, 106.0, 32.0), 102, tg, font);
+    set_title(&mut texts, btn_defaults, vi, "Mặc định", "Default");
+    set_symbol_icon(btn_defaults, "arrow.clockwise", 0.36, 0.38, 0.40);
+
+    let lnk_home = make_push(content, r_in(h, 360.0, 452.0, 144.0, 24.0), 110, tg, font);
+    send_void_bool(lnk_home, "setBordered:", false);
+    send_void_id(lnk_home, "setTitle:", nsstring("GitHub · RustKey"));
+    if send_bool_sel(lnk_home, "respondsToSelector:", sel("setContentTintColor:")) {
+        send_void_id(lnk_home, "setContentTintColor:", send_color(0.0, 0.40, 0.80, 1.0));
+    }
 
     match UI.lock() {
         Ok(mut g) => {
             *g = Some(WindowUi {
                 window: win as usize,
+                collapsed: false,
                 checks,
                 popups,
+                rad_ctrl_shift: rad_ctrl_shift as usize,
+                rad_alt_z: rad_alt_z as usize,
                 shortcuts_off: chk_sc_off as usize,
+                btn_collapse: btn_collapse as usize,
+                btn_help: btn_help as usize,
+                btn_about: btn_about as usize,
+                btn_defaults: btn_defaults as usize,
+                lnk_home: lnk_home as usize,
+                views,
                 texts,
             })
         }
         Err(p) => {
             *p.into_inner() = Some(WindowUi {
                 window: win as usize,
+                collapsed: false,
                 checks,
                 popups,
+                rad_ctrl_shift: rad_ctrl_shift as usize,
+                rad_alt_z: rad_alt_z as usize,
                 shortcuts_off: chk_sc_off as usize,
+                btn_collapse: btn_collapse as usize,
+                btn_help: btn_help as usize,
+                btn_about: btn_about as usize,
+                btn_defaults: btn_defaults as usize,
+                lnk_home: lnk_home as usize,
+                views,
                 texts,
             })
         }
@@ -757,6 +782,49 @@ unsafe fn build_window() {
     sync_window();
     send0(win, "center");
     bring_to_front(win);
+}
+
+unsafe fn toggle_collapse() {
+    let mut collapsed = false;
+    let mut win_ptr = 0usize;
+    with_ui(|u| {
+        u.collapsed = !u.collapsed;
+        collapsed = u.collapsed;
+        win_ptr = u.window;
+        let total_h = if collapsed { CONTENT_H_COLLAPSED } else { CONTENT_H_EXPANDED };
+        for v in u.views.iter() {
+            let p = v.ptr as Id;
+            if v.collapsible {
+                send_void_bool(p, "setHidden:", collapsed);
+            } else {
+                send_rect(p, "setFrame:", r_in(total_h, v.x, v.top, v.w, v.h));
+            }
+        }
+        let bottom_top = if collapsed { 148.0 } else { 448.0 };
+        send_rect(u.btn_help as Id, "setFrame:", r_in(total_h, 12.0, bottom_top, 106.0, 32.0));
+        send_rect(u.btn_about as Id, "setFrame:", r_in(total_h, 126.0, bottom_top, 106.0, 32.0));
+        send_rect(u.btn_defaults as Id, "setFrame:", r_in(total_h, 240.0, bottom_top, 106.0, 32.0));
+        send_rect(u.lnk_home as Id, "setFrame:", r_in(total_h, 360.0, bottom_top + 4.0, 144.0, 24.0));
+
+        let vi = settings::get().vietnamese_ui;
+        let btn = u.btn_collapse as Id;
+        send_void_id(
+            btn,
+            "setTitle:",
+            nsstring(if collapsed { t(vi, "Mở rộng", "More") } else { t(vi, "Thu nhỏ", "Less") }),
+        );
+        set_symbol_icon(
+            btn,
+            if collapsed { "arrow.down" } else { "arrow.up" },
+            0.15,
+            0.60,
+            0.88,
+        );
+    });
+    if win_ptr != 0 {
+        let total_h = if collapsed { CONTENT_H_COLLAPSED } else { CONTENT_H_EXPANDED };
+        send_size(win_ptr as Id, "setContentSize:", NSSize { w: CONTENT_W, h: total_h });
+    }
 }
 
 unsafe fn bring_to_front(win: Id) {
@@ -784,10 +852,17 @@ unsafe fn hide_window() {
 
 unsafe fn sync_window() {
     let s = settings::get();
+    let vi = s.vietnamese_ui;
     with_ui(|u| {
+        let title = format!(
+            "RustKey 1.1.0 [{}]{}",
+            if s.enabled { "V" } else { "E" },
+            if s.enabled { "" } else { t(vi, " — tiếng Anh", " — English") }
+        );
+        send_void_id(u.window as Id, "setTitle:", nsstring(&title));
+
         for (ptr, tag) in u.checks.iter() {
             let on = match tag {
-                10 => s.enabled,
                 11 => s.free_typing,
                 12 => s.spell_check,
                 13 => s.auto_correct,
@@ -801,43 +876,26 @@ unsafe fn sync_window() {
                 21 => s.per_app,
                 22 => s.vietnamese_ui,
                 23 => s.auto_sleep,
+                24 => s.tone_style == ToneStyle::Modern,
                 _ => false,
             };
             send_void_long(*ptr as Id, "setState:", if on { 1 } else { 0 });
         }
+        let is_alt_z = s.switch_key == SwitchKey::AltZ;
+        send_void_long(u.rad_ctrl_shift as Id, "setState:", if is_alt_z { 0 } else { 1 });
+        send_void_long(u.rad_alt_z as Id, "setState:", if is_alt_z { 1 } else { 0 });
+
         for (ptr, tag) in u.popups.iter() {
             let index = match tag {
-                30 => Encoding::all()
-                    .iter()
-                    .position(|&e| e == s.encoding)
-                    .unwrap_or(0) as i64,
+                30 => Encoding::all().iter().position(|&e| e == s.encoding).unwrap_or(0) as i64,
                 31 => {
-                    if s.method == Method::Vni {
-                        1
-                    } else {
-                        0
-                    }
-                }
-                32 => SwitchKey::all()
-                    .iter()
-                    .position(|&k| k == s.switch_key)
-                    .unwrap_or(0) as i64,
-                33 => {
-                    if s.tone_style == ToneStyle::Modern {
-                        1
-                    } else {
-                        0
-                    }
+                    if s.method == Method::Vni { 1 } else { 0 }
                 }
                 _ => 0,
             };
             send_void_long(*ptr as Id, "selectItemAtIndex:", index);
         }
-        send_void_bool(
-            u.shortcuts_off as Id,
-            "setEnabled:",
-            s.shortcuts_enabled,
-        );
+        send_void_bool(u.shortcuts_off as Id, "setEnabled:", s.shortcuts_enabled);
     });
 }
 
@@ -845,16 +903,6 @@ unsafe fn retranslate() {
     let s = settings::get();
     let vi = s.vietnamese_ui;
     with_ui(|u| {
-        let win = u.window as Id;
-        send_void_id(
-            win,
-            "setTitle:",
-            nsstring(t(
-                vi,
-                "RustKey — Bộ gõ tiếng Việt",
-                "RustKey — Vietnamese Input Method",
-            )),
-        );
         for entry in u.texts.iter() {
             let ptr = entry.ptr as Id;
             let value = t(vi, entry.vi, entry.en);
@@ -864,21 +912,20 @@ unsafe fn retranslate() {
                 send_void_id(ptr, "setStringValue:", nsstring(value));
             }
         }
+        send_void_id(
+            u.btn_collapse as Id,
+            "setTitle:",
+            nsstring(if u.collapsed { t(vi, "Mở rộng", "More") } else { t(vi, "Thu nhỏ", "Less") }),
+        );
         for (ptr, tag) in u.popups.iter() {
             let p = *ptr as Id;
             match tag {
                 30 => {
-                    let items: Vec<&str> = Encoding::all()
-                        .iter()
-                        .map(|&e| encoding_label(e, vi))
-                        .collect();
+                    let items: Vec<&str> = Encoding::all().iter().map(|&e| encoding_label(e, vi)).collect();
                     fill_popup(
                         p,
                         &items,
-                        Encoding::all()
-                            .iter()
-                            .position(|&e| e == s.encoding)
-                            .unwrap_or(0) as i64,
+                        Encoding::all().iter().position(|&e| e == s.encoding).unwrap_or(0) as i64,
                     );
                 }
                 31 => fill_popup(
@@ -886,39 +933,15 @@ unsafe fn retranslate() {
                     &[Method::Telex.name(), Method::Vni.name()],
                     if s.method == Method::Vni { 1 } else { 0 },
                 ),
-                32 => fill_popup(
-                    p,
-                    &[
-                        SwitchKey::CtrlAltV.name(),
-                        SwitchKey::CtrlAltSpace.name(),
-                        SwitchKey::AltZ.name(),
-                    ],
-                    SwitchKey::all()
-                        .iter()
-                        .position(|&k| k == s.switch_key)
-                        .unwrap_or(0) as i64,
-                ),
-                33 => fill_popup(
-                    p,
-                    &[
-                        tone_label(ToneStyle::Traditional, vi),
-                        tone_label(ToneStyle::Modern, vi),
-                    ],
-                    if s.tone_style == ToneStyle::Modern {
-                        1
-                    } else {
-                        0
-                    },
-                ),
                 _ => {}
             }
         }
     });
+    sync_window();
 }
 
-/// Đọc trạng thái các ô điều khiển → lưu cấu hình.
 unsafe fn apply_settings() {
-    let (checks, popups) = match with_ui(|u| (u.checks.clone(), u.popups.clone())) {
+    let (checks, popups, rad_alt_z) = match with_ui(|u| (u.checks.clone(), u.popups.clone(), u.rad_alt_z)) {
         Some(v) => v,
         None => return,
     };
@@ -929,7 +952,6 @@ unsafe fn apply_settings() {
     for (ptr, tag) in checks.iter() {
         let on = send_i64(*ptr as Id, "state") == 1;
         match tag {
-            10 => s.enabled = on,
             11 => s.free_typing = on,
             12 => s.spell_check = on,
             13 => s.auto_correct = on,
@@ -943,9 +965,18 @@ unsafe fn apply_settings() {
             21 => s.per_app = on,
             22 => s.vietnamese_ui = on,
             23 => s.auto_sleep = on,
+            24 => {
+                s.tone_style = if on { ToneStyle::Modern } else { ToneStyle::Traditional };
+            }
             _ => {}
         }
     }
+
+    s.switch_key = if send_i64(rad_alt_z as Id, "state") == 1 {
+        SwitchKey::AltZ
+    } else {
+        SwitchKey::CtrlShift
+    };
 
     for (ptr, tag) in popups.iter() {
         let index = send_i64(*ptr as Id, "indexOfSelectedItem").max(0) as usize;
@@ -955,16 +986,6 @@ unsafe fn apply_settings() {
             }
             31 => {
                 s.method = if index == 1 { Method::Vni } else { Method::Telex };
-            }
-            32 => {
-                s.switch_key = *SwitchKey::all().get(index).unwrap_or(&SwitchKey::CtrlAltV);
-            }
-            33 => {
-                s.tone_style = if index == 1 {
-                    ToneStyle::Modern
-                } else {
-                    ToneStyle::Traditional
-                };
             }
             _ => {}
         }
@@ -1017,15 +1038,14 @@ unsafe fn show_help() {
             "• Bật/tắt tiếng Việt: {}\n\
              • Đổi Telex/VNI: Ctrl+Alt+M\n\
              • Bật/tắt ngủ đông khi chơi game: Ctrl+Alt+G\n\
-             • Mở bảng cài đặt: Ctrl+Alt+S\n\
-             • Nháy chuột vào biểu tượng V trên thanh menu để mở menu nhanh.\n\n\
+             • Mở bảng điều khiển: Ctrl+Alt+S\n\
+             • Nháy vào biểu tượng V/E trên thanh menu để mở menu nhanh.\n\n\
              Bảng mã:\n\
              • Unicode — dùng cho hầu hết ứng dụng hiện đại.\n\
              • Unicode tổ hợp — cho phần mềm cũ cần dấu rời.\n\
              • VIQR — dạng gõ ASCII.\n\n\
-             Gõ tắt: bật “Cho phép gõ tắt”, mở “Bảng gõ tắt…”, mỗi dòng nhập dạng:\n\
-             \x20   tắt=nội dung\n\
-             Ví dụ: vn=Việt Nam",
+             Gõ tắt: bật “Cho phép gõ tắt”, mở “Bảng gõ tắt...”, mỗi dòng nhập:\n\
+             \x20   tắt=nội dung (ví dụ: vn=Việt Nam)",
             s.switch_key.name()
         )
     } else {
@@ -1034,18 +1054,17 @@ unsafe fn show_help() {
              • Switch Telex/VNI: Ctrl+Alt+M\n\
              • Toggle game sleep: Ctrl+Alt+G\n\
              • Open settings: Ctrl+Alt+S\n\
-             • Click the V icon in the menu bar for the quick menu.\n\n\
+             • Click the V/E icon in the menu bar for the quick menu.\n\n\
              Encodings:\n\
              • Unicode — for modern applications.\n\
-             • Unicode Compound — for legacy software that expects separate marks.\n\
+             • Unicode Compound — for legacy software.\n\
              • VIQR — plain ASCII input.\n\n\
-             Text shortcuts: enable “Enable text shortcuts”, open “Shortcut table…”, one entry per line:\n\
-             \x20   key=text\n\
-             Example: vn=Viet Nam",
+             Macros: enable “Enable macro”, open “Macro table...”, one per line:\n\
+             \x20   key=text (e.g. vn=Viet Nam)",
             s.switch_key.name()
         )
     };
-    alert(t(vi, "Trợ giúp RustKey", "RustKey Help"), &body);
+    alert(t(vi, "Hướng dẫn RustKey", "RustKey Help"), &body);
 }
 
 unsafe fn show_about() {
@@ -1057,26 +1076,24 @@ unsafe fn show_about() {
              Bộ gõ tiếng Việt mã nguồn mở, viết bằng Rust.\n\n\
              • Engine Telex/VNI dùng chung vncore.\n\
              • Giao diện native AppKit, không phụ thuộc thư viện ngoài.\n\
-             • Bảng mã: Unicode, Unicode tổ hợp, VIQR.\n\
-             • Cấu hình: {}\n\n\
-             Phím tắt: {} · Ctrl+Alt+M · Ctrl+Alt+G · Ctrl+Alt+S",
+             • Cấu hình: {}\n\
+             • Trang chủ: {}",
             settings::config_path().display(),
-            s.switch_key.name()
+            REPO_URL
         )
     } else {
         format!(
             "RustKey 1.1.0\n\
              Open-source Vietnamese input method written in Rust.\n\n\
              • Shared Telex/VNI engine (vncore).\n\
-             • Native AppKit interface with no external UI dependencies.\n\
-             • Encodings: Unicode, Unicode Compound, VIQR.\n\
-             • Configuration: {}\n\n\
-             Hotkeys: {} · Ctrl+Alt+M · Ctrl+Alt+G · Ctrl+Alt+S",
+             • Native AppKit interface with zero external UI dependencies.\n\
+             • Config: {}\n\
+             • Homepage: {}",
             settings::config_path().display(),
-            s.switch_key.name()
+            REPO_URL
         )
     };
-    alert(t(vi, "Giới thiệu RustKey", "About RustKey"), &body);
+    alert(t(vi, "Thông tin RustKey", "About RustKey"), &body);
 }
 
 // ─────────────────────────── bảng gõ tắt ───────────────────────────
@@ -1134,25 +1151,9 @@ unsafe fn open_shortcuts() {
     let s = settings::get();
     let vi = s.vietnamese_ui;
     let tg = target();
-    let win = make_window(
-        NSRect {
-            x: 0.0,
-            y: 0.0,
-            w: 460.0,
-            h: 344.0,
-        },
-        1 | 2 | 4,
-    );
+    let win = make_window(NSRect { x: 0.0, y: 0.0, w: 460.0, h: 344.0 }, 1 | 2 | 4);
     send_void_bool(win, "setReleasedWhenClosed:", false);
-    send_void_id(
-        win,
-        "setTitle:",
-        nsstring(t(
-            vi,
-            "Bảng gõ tắt — RustKey",
-            "Text shortcuts — RustKey",
-        )),
-    );
+    send_void_id(win, "setTitle:", nsstring(t(vi, "Bảng gõ tắt — RustKey", "Macro table — RustKey")));
 
     let content = send0(win, "contentView");
     let font = send_id_f64(class("NSFont"), "systemFontOfSize:", 12.0);
@@ -1161,12 +1162,7 @@ unsafe fn open_shortcuts() {
 
     make_wrap_label(
         content,
-        NSRect {
-            x: 12.0,
-            y: 344.0 - 10.0 - 34.0,
-            w: 436.0,
-            h: 34.0,
-        },
+        NSRect { x: 12.0, y: 344.0 - 10.0 - 34.0, w: 436.0, h: 34.0 },
         small,
         t(
             vi,
@@ -1175,67 +1171,25 @@ unsafe fn open_shortcuts() {
         ),
     );
 
-    let scroll_rect = NSRect {
-        x: 12.0,
-        y: 344.0 - 48.0 - 240.0,
-        w: 436.0,
-        h: 240.0,
-    };
+    let scroll_rect = NSRect { x: 12.0, y: 344.0 - 48.0 - 240.0, w: 436.0, h: 240.0 };
     let scroll = alloc_rect(class("NSScrollView"), scroll_rect);
-    send_void_long(scroll, "setBorderType:", 2); // NSBezelBorder
+    send_void_long(scroll, "setBorderType:", 2);
     send_void_bool(scroll, "setHasVerticalScroller:", true);
     send_void_id(content, "addSubview:", scroll);
 
-    let tv = alloc_rect(
-        class("NSTextView"),
-        NSRect {
-            x: 0.0,
-            y: 0.0,
-            w: 420.0,
-            h: 240.0,
-        },
-    );
+    let tv = alloc_rect(class("NSTextView"), NSRect { x: 0.0, y: 0.0, w: 420.0, h: 240.0 });
     send_void_id(tv, "setFont:", font);
     send_void_bool(tv, "setVerticallyResizable:", true);
     send_void_bool(tv, "setHorizontallyResizable:", false);
     let tc = send0(tv, "textContainer");
     send_void_bool(tc, "setWidthTracksTextView:", true);
-    send_size(
-        tc,
-        "setContainerSize:",
-        NSSize {
-            w: 420.0,
-            h: 1.0e7,
-        },
-    );
+    send_size(tc, "setContainerSize:", NSSize { w: 420.0, h: 1.0e7 });
     send_void_id(scroll, "setDocumentView:", tv);
     send_void_id(tv, "setString:", nsstring(&shortcuts_text()));
 
-    let btn_save = make_push(
-        content,
-        NSRect {
-            x: 12.0,
-            y: 344.0 - 300.0 - 28.0,
-            w: 100.0,
-            h: 28.0,
-        },
-        107,
-        tg,
-        bold,
-    );
+    let btn_save = make_push(content, NSRect { x: 12.0, y: 344.0 - 300.0 - 28.0, w: 100.0, h: 28.0 }, 107, tg, bold);
     send_void_id(btn_save, "setTitle:", nsstring(t(vi, "Lưu", "Save")));
-    let btn_cancel = make_push(
-        content,
-        NSRect {
-            x: 124.0,
-            y: 344.0 - 300.0 - 28.0,
-            w: 100.0,
-            h: 28.0,
-        },
-        108,
-        tg,
-        font,
-    );
+    let btn_cancel = make_push(content, NSRect { x: 124.0, y: 344.0 - 300.0 - 28.0, w: 100.0, h: 28.0 }, 108, tg, font);
     send_void_id(btn_cancel, "setTitle:", nsstring(t(vi, "Huỷ", "Cancel")));
 
     set_sc_window(win as usize);
@@ -1297,6 +1251,9 @@ unsafe extern "C" fn on_sleep(_self: Id, _cmd: Sel, _sender: Id) {
 unsafe extern "C" fn on_autostart(_self: Id, _cmd: Sel, _sender: Id) {
     clicked(Item::Autostart);
 }
+unsafe extern "C" fn on_clipboard(_self: Id, _cmd: Sel, _sender: Id) {
+    clicked(Item::Clipboard);
+}
 unsafe extern "C" fn on_open_settings(_self: Id, _cmd: Sel, _sender: Id) {
     show_window();
 }
@@ -1305,6 +1262,15 @@ unsafe extern "C" fn on_quit(_self: Id, _cmd: Sel, _sender: Id) {
 }
 
 unsafe extern "C" fn on_check(_self: Id, _cmd: Sel, _sender: Id) {
+    apply_settings();
+}
+
+unsafe extern "C" fn on_radio(_self: Id, _cmd: Sel, sender: Id) {
+    let tag = send_i64(sender, "tag");
+    with_ui(|u| {
+        send_void_long(u.rad_ctrl_shift as Id, "setState:", if tag == 40 { 1 } else { 0 });
+        send_void_long(u.rad_alt_z as Id, "setState:", if tag == 41 { 1 } else { 0 });
+    });
     apply_settings();
 }
 
@@ -1319,16 +1285,23 @@ unsafe extern "C" fn on_button(_self: Id, _cmd: Sel, sender: Id) {
         101 => show_about(),
         102 => reset_defaults(),
         103 => open_shortcuts(),
-        104 => {
-            let w = ui_window();
-            if w != 0 {
-                send_void_id(w as Id, "miniaturize:", std::ptr::null_mut());
-            }
-        }
+        104 => toggle_collapse(),
         105 => hide_window(),
         106 => std::process::exit(0),
         107 => save_shortcuts(),
         108 => hide_shortcuts(),
+        109 => {
+            settings::update_and_save(|s| s.method = s.method.next());
+            sync_window();
+            refresh();
+        }
+        110 => {
+            let ws = send0(class("NSWorkspace"), "sharedWorkspace");
+            let url = send_id(class("NSURL"), "URLWithString:", nsstring(REPO_URL));
+            if !ws.is_null() && !url.is_null() {
+                send_void_id(ws, "openURL:", url);
+            }
+        }
         _ => {}
     }
 }
@@ -1345,6 +1318,40 @@ unsafe extern "C" fn on_tick(_self: Id, _cmd: Sel, _timer: Id) {
     if flags != 0 {
         refresh();
     }
+    if let Some(_msg) = settings::take_notification() {
+        if settings::get().warn_switch {
+            NSBeep();
+        }
+    }
+    if settings::get().clipboard_unicode {
+        let pb = send0(class("NSPasteboard"), "generalPasteboard");
+        if !pb.is_null() {
+            let count = send_i64(pb, "changeCount");
+            let changed = {
+                let mut g = match CLIP_CHANGE_COUNT.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                if *g == 0 {
+                    *g = count;
+                    false
+                } else if *g != count {
+                    *g = count;
+                    true
+                } else {
+                    false
+                }
+            };
+            if changed {
+                normalize_clipboard_macos();
+                let mut g = match CLIP_CHANGE_COUNT.lock() {
+                    Ok(g) => g,
+                    Err(p) => p.into_inner(),
+                };
+                *g = send_i64(pb, "changeCount");
+            }
+        }
+    }
 }
 
 const TYPES_ACTION: &[u8] = b"v@:@\0";
@@ -1357,26 +1364,23 @@ fn make_delegate() -> Id {
         if cls.is_null() {
             return std::ptr::null_mut();
         }
-        let methods: [(&str, unsafe extern "C" fn(Id, Sel, Id)); 11] = [
+        let methods: [(&str, unsafe extern "C" fn(Id, Sel, Id)); 13] = [
             ("toggleEnabled:", on_toggle),
             ("selectTelex:", on_telex),
             ("selectVni:", on_vni),
             ("toggleSleep:", on_sleep),
             ("toggleAutostart:", on_autostart),
+            ("normalizeClipboard:", on_clipboard),
             ("openSettings:", on_open_settings),
             ("onCheck:", on_check),
+            ("onRadio:", on_radio),
             ("onPopup:", on_popup),
             ("onButton:", on_button),
             ("quitApp:", on_quit),
             ("tick:", on_tick),
         ];
         for (name, imp) in methods {
-            class_addMethod(
-                cls,
-                sel(name),
-                imp as *const c_void,
-                TYPES_ACTION.as_ptr() as *const c_char,
-            );
+            class_addMethod(cls, sel(name), imp as *const c_void, TYPES_ACTION.as_ptr() as *const c_char);
         }
         objc_registerClassPair(cls);
 
@@ -1405,7 +1409,6 @@ pub fn run() {
     unsafe {
         NSApplicationLoad();
         let app = send0(class("NSApplication"), "sharedApplication");
-        // Accessory: icon trên thanh menu, không chiếm Dock.
         send_void_long(app, "setActivationPolicy:", 1);
 
         let bar = send0(class("NSStatusBar"), "systemStatusBar");
@@ -1431,26 +1434,21 @@ pub fn run() {
             *g = target as usize;
         }
 
-        let menu = send_id(
-            send0(class("NSMenu"), "alloc"),
-            "initWithTitle:",
-            nsstring("RustKey"),
-        );
+        let menu = send_id(send0(class("NSMenu"), "alloc"), "initWithTitle:", nsstring("RustKey"));
         send_void_long(menu, "setAutoenablesItems:", 0);
 
-        add_item(menu, "Bật bộ gõ  (Ctrl+Alt+V)", "toggleEnabled:", "", Item::Enabled, target);
+        add_item(menu, "Bật bộ gõ  (CTRL+SHIFT / ALT+Z)", "toggleEnabled:", "", Item::Enabled, target);
         add_item(menu, "Telex  (Ctrl+Alt+M)", "selectTelex:", "", Item::Telex, target);
         add_item(menu, "VNI", "selectVni:", "", Item::Vni, target);
         add_item(menu, "Ngủ đông khi chơi game  (Ctrl+Alt+G)", "toggleSleep:", "", Item::Sleep, target);
         add_item(menu, "Khởi động cùng macOS", "toggleAutostart:", "", Item::Autostart, target);
+        add_item(menu, "Chuẩn hoá Clipboard → Unicode", "normalizeClipboard:", "", Item::Clipboard, target);
         add_item(menu, "Cài đặt…  (Ctrl+Alt+S)", "openSettings:", "", Item::OpenSettings, target);
-        add_item(menu, "Thoát RustKey", "quitApp:", "q", Item::Quit, target);
+        add_item(menu, "Kết thúc", "quitApp:", "q", Item::Quit, target);
 
         send_void_id(status_item, "setMenu:", menu);
-
         refresh();
 
-        // Đồng bộ mỗi 0.5s (phím tắt toàn cục có thể vừa đổi trạng thái)
         send_timer(
             class("NSTimer"),
             "scheduledTimerWithTimeInterval:target:selector:userInfo:repeats:",
@@ -1467,7 +1465,6 @@ pub fn run() {
             show_window();
         }
 
-        // Vòng lặp chính của AppKit
         let f: unsafe extern "C" fn(Id, Sel) = std::mem::transmute(objc_msgSend as *const ());
         f(app, sel("run"));
     }

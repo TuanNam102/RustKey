@@ -23,10 +23,10 @@ Vào mục **Releases** của repo và tải đúng gói cho máy bạn:
 | `Source code (zip)` / `(tar.gz)` | Toàn bộ source Rust (GitHub tự tạo kèm mỗi release) |
 
 ### Giao diện có gì
-- Icon **dưới khay hệ thống** (Windows) / **thanh menu** (macOS) / **cửa sổ + phím tắt** (Linux). Biểu tượng/tooltip hiển thị **V** khi đang gõ tiếng Việt và **E** khi đang gõ tiếng Anh.
+- Icon **dưới khay hệ thống** (Windows) / **thanh menu** (macOS) / **cửa sổ + phím tắt** (Linux). Biểu tượng/tooltip hiển thị **V** khi đang gõ tiếng Việt và **E** khi đang gõ tiếng Anh. Ở Windows, **nháy chuột trái** vào icon là chuyển ngay V ↔ E (giống UniKey/EVKey).
 - Bảng cài đặt kiểu UniKey, mọi tuỳ chọn đều hoạt động: bảng mã (Unicode / Unicode tổ hợp / VIQR), kiểu gõ (Telex / VNI), phím chuyển, đặt dấu thanh (cổ điển / kiểu mới), gõ tự do, kiểm tra chính tả, tự sửa lỗi gõ, chuẩn hoá Clipboard sang Unicode, thông báo đổi chế độ, cảnh báo đổi ngôn ngữ, gõ tắt (kèm bảng gõ tắt chỉnh sửa trực tiếp), hiện hội thoại khi khởi động, khởi động cùng hệ thống, ghi nhớ theo ứng dụng, giao diện tiếng Việt/Anh, ngủ đông khi chơi game. Nút Trợ giúp / Giới thiệu / Mặc định / Thu nhỏ / Đóng / Thoát.
 - Menu chuột phải trên icon: đổi nhanh Telex/VNI, bật/tắt, chuẩn hoá Clipboard, mở cài đặt, thoát.
-- Đóng cửa sổ (X) = **ẩn xuống khay**, app vẫn chạy; mở lại bằng icon hoặc `Ctrl+Alt+S`.
+- Đóng cửa sổ (X) = **ẩn xuống khay**, app vẫn chạy; mở lại bằng chuột phải → **Cài đặt…** hoặc `Ctrl+Alt+S`.
 - Chỉ chạy **một bản**: mở lần hai sẽ gọi bản đang chạy hiện bảng cài đặt.
 - Cấu hình lưu ở `config.ini` và **giữ nguyên sau khi khởi động lại máy**.
 
@@ -48,7 +48,7 @@ Vào mục **Releases** của repo và tải đúng gói cho máy bạn:
 
 ## 2. Windows
 
-1. Chạy `RustKey.exe` → bảng cài đặt hiện ra, icon **V/E** nằm ở khay hệ thống (góc phải, có thể phải bấm mũi tên `^` để thấy): **V** = tiếng Việt, **E** = tiếng Anh.
+1. Chạy `RustKey.exe` → bảng cài đặt hiện ra, icon **V/E** nằm ở khay hệ thống (góc phải, có thể phải bấm mũi tên `^` để thấy): **V** = tiếng Việt, **E** = tiếng Anh. **Nháy chuột trái** vào icon để chuyển V ↔ E; **chuột phải** để mở menu nhanh (có mục Cài đặt).
 2. Bấm **Ẩn xuống khay** (hoặc nút X) là cửa sổ ẩn đi, bộ gõ vẫn chạy.
 3. Mở Chrome / Word / Zalo gõ thử: `tieengs` → tiếng.
 

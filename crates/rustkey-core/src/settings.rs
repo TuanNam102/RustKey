@@ -1,4 +1,4 @@
-﻿//! Cấu hình của RustKey — một chỗ duy nhất, GUI và hook bàn phím cùng đọc.
+//! Cấu hình của RustKey — một chỗ duy nhất, GUI và hook bàn phím cùng đọc.
 //!
 //! File: `config.ini` trong thư mục dữ liệu người dùng của từng hệ
 //! - Windows: `%APPDATA%\rustkey\config.ini`
@@ -16,28 +16,32 @@ pub use vncore::{Encoding, Method, Options, ToneStyle};
 /// Tổ hợp phím dùng để bật/tắt chế độ tiếng Việt.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwitchKey {
+    CtrlShift,
+    AltZ,
     CtrlAltV,
     CtrlAltSpace,
-    AltZ,
 }
 
 impl SwitchKey {
     pub fn name(self) -> &'static str {
         match self {
+            SwitchKey::CtrlShift => "CTRL + SHIFT",
+            SwitchKey::AltZ => "ALT + Z",
             SwitchKey::CtrlAltV => "Ctrl + Alt + V",
             SwitchKey::CtrlAltSpace => "Ctrl + Alt + Space",
-            SwitchKey::AltZ => "Alt + Z",
         }
     }
 
     pub fn from_name(s: &str) -> SwitchKey {
         let s = s.trim().to_ascii_lowercase();
-        if s.contains("space") || s.contains("khoang") || s.contains("dau cach") {
-            SwitchKey::CtrlAltSpace
-        } else if s.contains("alt+z") || s.contains("alt + z") || s == "altz" {
+        if s.contains("alt+z") || s.contains("alt + z") || s == "altz" {
             SwitchKey::AltZ
-        } else {
+        } else if s.contains("space") || s.contains("khoang") || s.contains("dau cach") {
+            SwitchKey::CtrlAltSpace
+        } else if s.contains("ctrl+alt+v") || s.contains("ctrl + alt + v") {
             SwitchKey::CtrlAltV
+        } else {
+            SwitchKey::CtrlShift
         }
     }
 
@@ -48,17 +52,19 @@ impl SwitchKey {
             None => return false,
         };
         match self {
+            SwitchKey::CtrlShift => false, // xử lý qua sự kiện phím bổ trợ (on_modifier)
             SwitchKey::CtrlAltV => ctrl && alt && ch == 'v',
             SwitchKey::CtrlAltSpace => ctrl && alt && ch == ' ',
             SwitchKey::AltZ => alt && !ctrl && ch == 'z',
         }
     }
 
-    pub fn all() -> [SwitchKey; 3] {
+    pub fn all() -> [SwitchKey; 4] {
         [
+            SwitchKey::CtrlShift,
+            SwitchKey::AltZ,
             SwitchKey::CtrlAltV,
             SwitchKey::CtrlAltSpace,
-            SwitchKey::AltZ,
         ]
     }
 }
@@ -113,7 +119,7 @@ impl Default for Settings {
             autostart: false,
             encoding: Encoding::Unicode,
             tone_style: ToneStyle::Traditional,
-            switch_key: SwitchKey::CtrlAltV,
+            switch_key: SwitchKey::CtrlShift,
             free_typing: true,
             spell_check: false,
             auto_correct: true,
@@ -136,7 +142,7 @@ static SETTINGS: Mutex<Settings> = Mutex::new(Settings {
     autostart: false,
     encoding: Encoding::Unicode,
     tone_style: ToneStyle::Traditional,
-    switch_key: SwitchKey::CtrlAltV,
+    switch_key: SwitchKey::CtrlShift,
     free_typing: true,
     spell_check: false,
     auto_correct: true,
@@ -527,5 +533,119 @@ impl Settings {
         std::fs::write(&tmp_path, text)?;
         std::fs::rename(&tmp_path, &path)?;
         Ok(())
+    }
+}
+
+// ─────────────────────────── chuẩn hoá Unicode (NFD → NFC) ───────────────────────────
+
+const VOWEL_A: [char; 6] = ['a', 'á', 'à', 'ả', 'ã', 'ạ'];
+const VOWEL_A_BREVE: [char; 6] = ['ă', 'ắ', 'ằ', 'ẳ', 'ẵ', 'ặ'];
+const VOWEL_A_CIRC: [char; 6] = ['â', 'ấ', 'ầ', 'ẩ', 'ẫ', 'ậ'];
+const VOWEL_E: [char; 6] = ['e', 'é', 'è', 'ẻ', 'ẽ', 'ẹ'];
+const VOWEL_E_CIRC: [char; 6] = ['ê', 'ế', 'ề', 'ể', 'ễ', 'ệ'];
+const VOWEL_I: [char; 6] = ['i', 'í', 'ì', 'ỉ', 'ĩ', 'ị'];
+const VOWEL_O: [char; 6] = ['o', 'ó', 'ò', 'ỏ', 'õ', 'ọ'];
+const VOWEL_O_CIRC: [char; 6] = ['ô', 'ố', 'ồ', 'ổ', 'ỗ', 'ộ'];
+const VOWEL_O_HORN: [char; 6] = ['ơ', 'ớ', 'ờ', 'ở', 'ỡ', 'ợ'];
+const VOWEL_U: [char; 6] = ['u', 'ú', 'ù', 'ủ', 'ũ', 'ụ'];
+const VOWEL_U_HORN: [char; 6] = ['ư', 'ứ', 'ừ', 'ử', 'ữ', 'ự'];
+const VOWEL_Y: [char; 6] = ['y', 'ý', 'ỳ', 'ỷ', 'ỹ', 'ỵ'];
+
+fn tone_index(tone: Option<char>) -> Option<usize> {
+    match tone {
+        None => Some(0),
+        Some('\u{0301}') => Some(1),
+        Some('\u{0300}') => Some(2),
+        Some('\u{0309}') => Some(3),
+        Some('\u{0303}') => Some(4),
+        Some('\u{0323}') => Some(5),
+        _ => None,
+    }
+}
+
+fn compose_vowel(base: char, shape: Option<char>, tone: Option<char>) -> Option<char> {
+    let table: &[char; 6] = match (base.to_ascii_lowercase(), shape) {
+        ('a', None) => &VOWEL_A,
+        ('a', Some('\u{0306}')) => &VOWEL_A_BREVE,
+        ('a', Some('\u{0302}')) => &VOWEL_A_CIRC,
+        ('e', None) => &VOWEL_E,
+        ('e', Some('\u{0302}')) => &VOWEL_E_CIRC,
+        ('i', None) => &VOWEL_I,
+        ('o', None) => &VOWEL_O,
+        ('o', Some('\u{0302}')) => &VOWEL_O_CIRC,
+        ('o', Some('\u{031B}')) => &VOWEL_O_HORN,
+        ('u', None) => &VOWEL_U,
+        ('u', Some('\u{031B}')) => &VOWEL_U_HORN,
+        ('y', None) => &VOWEL_Y,
+        _ => return None,
+    };
+    let index = tone_index(tone)?;
+    let composed = table[index];
+    Some(if base.is_ascii_uppercase() {
+        composed.to_uppercase().next().unwrap_or(composed)
+    } else {
+        composed
+    })
+}
+
+/// Gộp các dấu tổ hợp Unicode (NFD) thành chữ Việt dựng sẵn (NFC).
+pub fn normalize_unicode(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let base = chars[i];
+        if base.is_ascii_alphabetic() {
+            let mut shape = None;
+            let mut tone = None;
+            let mut j = i + 1;
+            while j < chars.len() {
+                match chars[j] {
+                    '\u{0302}' | '\u{0306}' | '\u{031B}' => {
+                        shape = Some(chars[j]);
+                        j += 1;
+                    }
+                    '\u{0300}' | '\u{0301}' | '\u{0303}' | '\u{0309}' | '\u{0323}' => {
+                        tone = Some(chars[j]);
+                        j += 1;
+                    }
+                    _ => break,
+                }
+            }
+            if j > i + 1 {
+                if let Some(composed) = compose_vowel(base, shape, tone) {
+                    out.push(composed);
+                } else {
+                    out.push(base);
+                    for &mark in &chars[i + 1..j] {
+                        out.push(mark);
+                    }
+                }
+                i = j;
+                continue;
+            }
+        }
+        out.push(base);
+        i += 1;
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalize_nfd_to_nfc() {
+        let nfd = "Tie\u{0302}\u{0301}ng Vie\u{0302}\u{0323}t hoa\u{0300}n ha\u{0309}o";
+        assert_eq!(normalize_unicode(nfd), "Tiếng Việt hoàn hảo");
+    }
+
+    #[test]
+    fn switch_key_parse_and_match() {
+        assert_eq!(SwitchKey::from_name("CTRL + SHIFT"), SwitchKey::CtrlShift);
+        assert_eq!(SwitchKey::from_name("ALT + Z"), SwitchKey::AltZ);
+        assert!(SwitchKey::AltZ.matches(Some('z'), false, true));
+        assert!(!SwitchKey::CtrlShift.matches(Some('v'), true, true));
     }
 }

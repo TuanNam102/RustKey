@@ -1,4 +1,4 @@
-﻿//! Linux: đọc trực tiếp thiết bị bàn phím (/dev/input) + bơm phím qua uinput,
+//! Linux: đọc trực tiếp thiết bị bàn phím (/dev/input) + bơm phím qua uinput,
 //! chữ có dấu bơm qua X11 (XTest + Unicode keysym).
 //!
 //! Vì sao phải grab thiết bị: ở tầng X11 không có cách "nuốt" phím, nên bộ gõ
@@ -369,6 +369,20 @@ unsafe fn handle_key(ev_dev: InputEvent, fd: c_int, mods: &mut Mods) {
         _ => {}
     }
 
+    if modifier {
+        if ev_dev.value != 2 {
+            let mut guard = match RT.lock() {
+                Ok(g) => g,
+                Err(p) => p.into_inner(),
+            };
+            if let Some(rt) = guard.as_mut() {
+                rt.on_modifier(mods.ctrl, mods.shift, mods.alt);
+            }
+        }
+        emit(fd, EV_KEY, ev_dev.code, if ev_dev.value == 0 { 0 } else { 1 });
+        return;
+    }
+
     // Bỏ qua phím nhả (value==0) và phím lặp (value==2) — chỉ xử lý nhấn lần đầu (value==1).
     if ev_dev.value == 0 {
         emit(fd, EV_KEY, ev_dev.code, 0);
@@ -376,11 +390,6 @@ unsafe fn handle_key(ev_dev: InputEvent, fd: c_int, mods: &mut Mods) {
     }
     if ev_dev.value == 2 {
         // Key repeat: không xử lý IME, chỉ chuyển tiếp để OS xử lý bình thường.
-        emit(fd, EV_KEY, ev_dev.code, 1);
-        return;
-    }
-
-    if modifier {
         emit(fd, EV_KEY, ev_dev.code, 1);
         return;
     }

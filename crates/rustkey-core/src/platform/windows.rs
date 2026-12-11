@@ -1,4 +1,4 @@
-﻿//! Windows: low-level keyboard hook (chặn được phím) + SendInput Unicode + dò game fullscreen.
+//! Windows: low-level keyboard hook (chặn được phím) + SendInput Unicode + dò game fullscreen.
 
 #![allow(non_snake_case, non_camel_case_types, clippy::missing_safety_doc)]
 
@@ -32,6 +32,12 @@ const VK_SHIFT: i32 = 0x10;
 const VK_CONTROL: i32 = 0x11;
 const VK_MENU: i32 = 0x12;
 const VK_CAPITAL: i32 = 0x14;
+const VK_LSHIFT: u32 = 0xA0;
+const VK_RSHIFT: u32 = 0xA1;
+const VK_LCONTROL: u32 = 0xA2;
+const VK_RCONTROL: u32 = 0xA3;
+const VK_LMENU: u32 = 0xA4;
+const VK_RMENU: u32 = 0xA5;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -369,8 +375,32 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: usize, lparam: isize) -> 
     }
     let kb = &*(lparam as *const KBDLLHOOKSTRUCT);
 
-    // Bỏ qua phím nhả và phím do chính ta bơm vào
-    if (kb.flags & LLKHF_UP) != 0 || kb.dw_extra_info == MAGIC {
+    // Bỏ qua phím do chính ta bơm vào
+    if kb.dw_extra_info == MAGIC {
+        return CallNextHookEx(0, code, wparam, lparam);
+    }
+
+    let is_up = (kb.flags & LLKHF_UP) != 0;
+    let is_shift = matches!(kb.vk_code, 0x10 | VK_LSHIFT | VK_RSHIFT);
+    let is_ctrl = matches!(kb.vk_code, 0x11 | VK_LCONTROL | VK_RCONTROL);
+    let is_alt = matches!(kb.vk_code, 0x12 | VK_LMENU | VK_RMENU);
+
+    if is_shift || is_ctrl || is_alt {
+        let ctrl = if is_ctrl { !is_up } else { GetAsyncKeyState(VK_CONTROL) < 0 };
+        let alt = if is_alt { !is_up } else { GetAsyncKeyState(VK_MENU) < 0 };
+        let shift = if is_shift { !is_up } else { GetAsyncKeyState(VK_SHIFT) < 0 };
+        let mut guard = match RT.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if let Some(rt) = guard.as_mut() {
+            rt.on_modifier(ctrl, shift, alt);
+        }
+        return CallNextHookEx(0, code, wparam, lparam);
+    }
+
+    // Bỏ qua phím nhả đối với phím thường
+    if is_up {
         return CallNextHookEx(0, code, wparam, lparam);
     }
 
