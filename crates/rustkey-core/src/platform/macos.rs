@@ -409,7 +409,7 @@ pub fn start_backend() -> bool {
 
 pub fn run_console() {
     SILENT.store(false, std::sync::atomic::Ordering::Relaxed);
-    println!("RustKey 1.1.1 — bộ gõ tiếng Việt (macOS)");
+    println!("RustKey 1.1.2 — bộ gõ tiếng Việt (macOS)");
     println!("{}", Runtime::new().status_line());
     println!("Ctrl+Alt+V bật/tắt · Ctrl+Alt+M Telex/VNI · Ctrl+Alt+G ngủ đông khi chơi game");
     println!("Bản có giao diện: chạy RustKey.app (icon trên thanh menu).");

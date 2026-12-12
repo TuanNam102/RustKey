@@ -715,7 +715,7 @@ pub fn start_backend() -> bool {
 /// Bản console: chạy nền và giữ tiến trình sống.
 pub fn run_console() {
     SILENT.store(false, Ordering::Relaxed);
-    println!("RustKey 1.1.1 — bộ gõ tiếng Việt (Linux)");
+    println!("RustKey 1.1.2 — bộ gõ tiếng Việt (Linux)");
     println!("{}", Runtime::new().status_line());
     println!("Ctrl+Alt+V bật/tắt · Ctrl+Alt+M Telex/VNI · Ctrl+Alt+G ngủ đông khi chơi game");
     println!("Bản có giao diện: chạy ./RustKey (icon trong cửa sổ, ẩn xuống khay đồng hồ).\n");

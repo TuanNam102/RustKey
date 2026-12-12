@@ -1,4 +1,4 @@
-﻿//! RustKey — bản console (dùng cho máy không cần giao diện, SSH, hoặc test nhanh).
+//! RustKey — bản console (dùng cho máy không cần giao diện, SSH, hoặc test nhanh).
 //! Bản có giao diện nằm ở crate `rustkey-gui`.
 
 use rustkey_core::platform;
@@ -28,7 +28,7 @@ fn main() {
                 return;
             }
             "--version" | "-V" => {
-                println!("RustKey 1.1.1 (engine vncore {})", env!("CARGO_PKG_VERSION"));
+                println!("RustKey 1.1.2 (engine vncore {})", env!("CARGO_PKG_VERSION"));
                 return;
             }
             _ => {}

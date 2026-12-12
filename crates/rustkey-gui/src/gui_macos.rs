@@ -855,7 +855,7 @@ unsafe fn sync_window() {
     let vi = s.vietnamese_ui;
     with_ui(|u| {
         let title = format!(
-            "RustKey 1.1.1 [{}]{}",
+            "RustKey 1.1.2 [{}]{}",
             if s.enabled { "V" } else { "E" },
             if s.enabled { "" } else { t(vi, " — tiếng Anh", " — English") }
         );
@@ -1072,7 +1072,7 @@ unsafe fn show_about() {
     let vi = s.vietnamese_ui;
     let body = if vi {
         format!(
-            "RustKey 1.1.1\n\
+            "RustKey 1.1.2\n\
              Bộ gõ tiếng Việt mã nguồn mở, viết bằng Rust.\n\n\
              • Engine Telex/VNI dùng chung vncore.\n\
              • Giao diện native AppKit, không phụ thuộc thư viện ngoài.\n\
@@ -1083,7 +1083,7 @@ unsafe fn show_about() {
         )
     } else {
         format!(
-            "RustKey 1.1.1\n\
+            "RustKey 1.1.2\n\
              Open-source Vietnamese input method written in Rust.\n\n\
              • Shared Telex/VNI engine (vncore).\n\
              • Native AppKit interface with zero external UI dependencies.\n\

@@ -1,4 +1,4 @@
-﻿# RustKey 1.1.1 — bộ gõ tiếng Việt viết bằng Rust
+# RustKey 1.1.2 — bộ gõ tiếng Việt viết bằng Rust
 
 Bộ gõ **Telex + VNI** cho **Windows / Linux / macOS**, một codebase Rust.
 Gõ được trong **mọi ứng dụng** (Chrome, Word, Telegram, Zalo, game…), có **tự ngủ đông khi chơi game**.

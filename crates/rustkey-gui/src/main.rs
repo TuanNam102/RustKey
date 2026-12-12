@@ -23,7 +23,7 @@ fn main() {
         return;
     }
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        println!("RustKey 1.1.1 (GUI)");
+        println!("RustKey 1.1.2 (GUI)");
         return;
     }
 
@@ -81,7 +81,7 @@ fn install_panic_log() {
 }
 
 fn print_help() {
-    println!("RustKey 1.1.1 — bộ gõ tiếng Việt có giao diện\n");
+    println!("RustKey 1.1.2 — bộ gõ tiếng Việt có giao diện\n");
     println!("Chạy không tham số để mở bảng cài đặt.");
     println!("  --telex / --vni      chọn kiểu gõ");
     println!("  --no-auto-sleep      không ngủ đông khi chơi game");

@@ -733,7 +733,7 @@ fn inside(x: c_int, y: c_int, rx: c_int, ry: c_int, rw: c_int, rh: c_int) -> boo
 
 unsafe fn update_title(g: &Gui) {
     let s = settings::get();
-    let title = format!("RustKey 1.1.1 [{}]", if s.enabled { "V" } else { "E" });
+    let title = format!("RustKey 1.1.2 [{}]", if s.enabled { "V" } else { "E" });
     let c = CString::new(title).unwrap();
     (g.x.StoreName)(g.dpy, g.win, c.as_ptr());
 }
@@ -911,7 +911,7 @@ unsafe fn handle_click(g: &mut Gui, x: c_int, y: c_int) {
             g.overlay = Overlay::Message {
                 title: t(vi, "Thông tin RustKey", "About RustKey").into(),
                 lines: vec![
-                    "RustKey 1.1.1 — Vietnamese Input Method".into(),
+                    "RustKey 1.1.2 — Vietnamese Input Method".into(),
                     format!("{}: {}", t(vi, "Cấu hình", "Config"), settings::config_path().display()),
                     format!("{}: {}", t(vi, "Trang chủ", "Homepage"), REPO_URL),
                 ],

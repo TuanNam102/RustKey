@@ -574,7 +574,7 @@ pub fn run_console() {
         SetConsoleOutputCP(65001);
     }
     set_runtime();
-    println!("RustKey 1.1.1 — bộ gõ tiếng Việt");
+    println!("RustKey 1.1.2 — bộ gõ tiếng Việt");
     println!("{}", Runtime::new().status_line());
     println!("Ctrl+Alt+V bật/tắt · Ctrl+Alt+M Telex/VNI · Ctrl+Alt+G ngủ đông khi chơi game");
     println!("Bản có giao diện: chạy RustKey.exe (icon dưới khay hệ thống).\n");

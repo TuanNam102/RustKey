@@ -543,7 +543,26 @@ struct ScDialog {
 
 static SC: Mutex<Option<ScDialog>> = Mutex::new(None);
 
+std::thread_local! {
+    static UI_BUSY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct UiBusyGuard;
+impl Drop for UiBusyGuard {
+    fn drop(&mut self) {
+        UI_BUSY.with(|c| c.set(false));
+    }
+}
+
 fn with_ui<R>(f: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    // Chốt an toàn: không bao giờ khoá `UI` lồng nhau trên cùng thread (điều
+    // này sẽ deadlock vì `std::sync::Mutex` không tái nhập). Bình thường các
+    // handler nặng đã chạy ngoài khoá, nên nhánh này chỉ là lưới đỡ.
+    if UI_BUSY.with(|c| c.replace(true)) {
+        log_ui("with_ui: reentrant call skipped");
+        return None;
+    }
+    let _busy = UiBusyGuard;
     let mut guard = match UI.lock() {
         Ok(g) => g,
         Err(p) => p.into_inner(),
@@ -1308,52 +1327,86 @@ unsafe fn build_ui(hwnd: HWND, dpi: i32) -> Box<Ui> {
     ui
 }
 
-unsafe fn set_collapsed(u: &mut Ui, collapsed: bool) {
-    u.collapsed = collapsed;
-    let sc = |v: i32| (v * u.dpi + 48) / 96;
-    let vis = if collapsed { SW_HIDE } else { SW_SHOW };
-    for h in [
-        u.grp_other,
-        u.chk_free,
-        u.chk_tone_modern,
-        u.chk_clipboard,
-        u.chk_spell,
-        u.chk_autocorrect,
-        u.chk_notify,
-        u.chk_warn,
-        u.grp_shortcuts,
-        u.chk_shortcuts,
-        u.chk_shortcuts_off,
-        u.btn_shortcuts,
-        u.grp_system,
-        u.chk_start,
-        u.chk_autostart,
-        u.chk_perapp,
-        u.chk_vi,
-        u.chk_sleep,
-    ] {
+/// Ảnh chụp các handle cần cho việc thu nhỏ/mở rộng. Nhờ chụp lại rồi nhả
+/// khoá `UI` trước khi gọi Win32, ta tránh được deadlock khi `SetWindowPos`
+/// phát sinh `WM_DRAWITEM` đồng bộ (handler đó cũng cần khoá `UI`).
+#[derive(Clone, Copy)]
+struct CollapseLayout {
+    hwnd: HWND,
+    dpi: i32,
+    collapsed: bool,
+    vi: bool,
+    btn_collapse: HWND,
+    btn_help: HWND,
+    btn_about: HWND,
+    btn_defaults: HWND,
+    lnk_home: HWND,
+    sections: [HWND; 18],
+}
+
+fn collapse_layout(u: &Ui, collapsed: bool) -> CollapseLayout {
+    CollapseLayout {
+        hwnd: u.hwnd,
+        dpi: u.dpi,
+        collapsed,
+        vi: settings::get().vietnamese_ui,
+        btn_collapse: u.btn_collapse,
+        btn_help: u.btn_help,
+        btn_about: u.btn_about,
+        btn_defaults: u.btn_defaults,
+        lnk_home: u.lnk_home,
+        sections: [
+            u.grp_other,
+            u.chk_free,
+            u.chk_tone_modern,
+            u.chk_clipboard,
+            u.chk_spell,
+            u.chk_autocorrect,
+            u.chk_notify,
+            u.chk_warn,
+            u.grp_shortcuts,
+            u.chk_shortcuts,
+            u.chk_shortcuts_off,
+            u.btn_shortcuts,
+            u.grp_system,
+            u.chk_start,
+            u.chk_autostart,
+            u.chk_perapp,
+            u.chk_vi,
+            u.chk_sleep,
+        ],
+    }
+}
+
+/// Áp dụng bố cục thu nhỏ/mở rộng. Hàm này KHÔNG được gọi khi đang giữ khoá
+/// `UI`: `SetWindowPos`/`ShowWindow` có thể gửi `WM_DRAWITEM`/`WM_CTLCOLOR*`
+/// đồng bộ tới cùng window proc, và các handler đó sẽ khoá `UI` lần nữa
+/// (cùng thread) → deadlock.
+unsafe fn apply_collapse(l: CollapseLayout) {
+    let sc = |v: i32| (v * l.dpi + 48) / 96;
+    let vis = if l.collapsed { SW_HIDE } else { SW_SHOW };
+    for h in l.sections {
         ShowWindow(h, vis);
     }
 
-    let bottom_y = if collapsed { 148 } else { 448 };
-    SetWindowPos(u.btn_help, 0, sc(12), sc(bottom_y), sc(106), sc(32), SWP_NOZORDER);
-    SetWindowPos(u.btn_about, 0, sc(126), sc(bottom_y), sc(106), sc(32), SWP_NOZORDER);
-    SetWindowPos(u.btn_defaults, 0, sc(240), sc(bottom_y), sc(106), sc(32), SWP_NOZORDER);
-    SetWindowPos(u.lnk_home, 0, sc(360), sc(bottom_y + 8), sc(144), sc(20), SWP_NOZORDER);
+    let bottom_y = if l.collapsed { 148 } else { 448 };
+    SetWindowPos(l.btn_help, 0, sc(12), sc(bottom_y), sc(106), sc(32), SWP_NOZORDER);
+    SetWindowPos(l.btn_about, 0, sc(126), sc(bottom_y), sc(106), sc(32), SWP_NOZORDER);
+    SetWindowPos(l.btn_defaults, 0, sc(240), sc(bottom_y), sc(106), sc(32), SWP_NOZORDER);
+    SetWindowPos(l.lnk_home, 0, sc(360), sc(bottom_y + 8), sc(144), sc(20), SWP_NOZORDER);
 
-    let vi = settings::get().vietnamese_ui;
     set_text(
-        u.btn_collapse,
-        if collapsed {
-            t(vi, "Mở rộng", "More")
+        l.btn_collapse,
+        if l.collapsed {
+            t(l.vi, "Mở rộng", "More")
         } else {
-            t(vi, "Thu nhỏ", "Less")
+            t(l.vi, "Thu nhỏ", "Less")
         },
     );
-    InvalidateRect(u.btn_collapse, std::ptr::null(), 1);
+    InvalidateRect(l.btn_collapse, std::ptr::null(), 1);
 
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    let client_h = if collapsed { CLIENT_H_COLLAPSED } else { CLIENT_H_EXPANDED };
+    let client_h = if l.collapsed { CLIENT_H_COLLAPSED } else { CLIENT_H_EXPANDED };
     let mut wr = RECT {
         left: 0,
         top: 0,
@@ -1362,7 +1415,7 @@ unsafe fn set_collapsed(u: &mut Ui, collapsed: bool) {
     };
     AdjustWindowRect(&mut wr, style, 0);
     SetWindowPos(
-        u.hwnd,
+        l.hwnd,
         0,
         0,
         0,
@@ -1370,6 +1423,18 @@ unsafe fn set_collapsed(u: &mut Ui, collapsed: bool) {
         wr.bottom - wr.top,
         SWP_NOMOVE | SWP_NOZORDER,
     );
+}
+
+/// Đổi trạng thái thu nhỏ/mở rộng an toàn: cập nhật cờ + chụp handle khi đang
+/// giữ khoá UI, rồi nhả khoá và mới thực hiện thay đổi cửa sổ.
+unsafe fn toggle_collapsed() {
+    let layout = with_ui(|u| {
+        u.collapsed = !u.collapsed;
+        collapse_layout(u, u.collapsed)
+    });
+    if let Some(l) = layout {
+        apply_collapse(l);
+    }
 }
 
 unsafe fn update_dependent(u: &Ui, s: Settings) {
@@ -1381,7 +1446,7 @@ unsafe fn sync_controls(u: &mut Ui) {
     let vi = s.vietnamese_ui;
 
     let title = format!(
-        "RustKey 1.1.1 [{}]{}",
+        "RustKey 1.1.2 [{}]{}",
         if s.enabled { "V" } else { "E" },
         if s.enabled {
             ""
@@ -1608,7 +1673,7 @@ unsafe fn show_about(hwnd: HWND) {
     let vi = s.vietnamese_ui;
     let text = if vi {
         format!(
-            "RustKey 1.1.1\r\n\
+            "RustKey 1.1.2\r\n\
              Bộ gõ tiếng Việt mã nguồn mở viết bằng Rust.\r\n\r\n\
              • Engine Telex/VNI dùng chung vncore.\r\n\
              • Giao diện native Win32, không phụ thuộc thư viện ngoài.\r\n\
@@ -1619,7 +1684,7 @@ unsafe fn show_about(hwnd: HWND) {
         )
     } else {
         format!(
-            "RustKey 1.1.1\r\n\
+            "RustKey 1.1.2\r\n\
              Open-source Vietnamese input method written in Rust.\r\n\r\n\
              • Shared Telex/VNI engine (vncore).\r\n\
              • Native Win32 interface with zero external UI dependencies.\r\n\
@@ -2193,6 +2258,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                     unsafe { open_shortcuts_dialog(hwnd) };
                     return 0;
                 }
+                ID_BTN_COLLAPSE => {
+                    // Resize/ShowWindow phát sinh WM_DRAWITEM đồng bộ; phải
+                    // chạy ngoài khoá UI để tránh tự deadlock.
+                    unsafe { toggle_collapsed() };
+                    return 0;
+                }
                 ID_LNK_HOME => {
                     unsafe {
                         ShellExecuteW(
@@ -2218,7 +2289,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                             show_balloon(u, &format!("Kiểu gõ: {}", s.method.name()));
                         }
                     }
-                    ID_BTN_COLLAPSE => set_collapsed(u, !u.collapsed),
                     ID_BTN_CLOSE => hide_window(u),
                     ID_BTN_EXIT => {
                         u.quitting = true;
@@ -2416,7 +2486,7 @@ pub fn run() {
         let hwnd = CreateWindowExW(
             WS_EX_APPWINDOW,
             cls.as_ptr(),
-            wide("RustKey 1.1.1").as_ptr(),
+            wide("RustKey 1.1.2").as_ptr(),
             style,
             {
                 let dc = GetDC(0);
