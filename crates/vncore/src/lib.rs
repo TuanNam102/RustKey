@@ -503,6 +503,19 @@ fn push_plain(ls: &mut Vec<L>, c: char, upper: bool) {
     ls.push(l);
 }
 
+/// Nguyên âm cuối cùng của âm tiết nếu nó còn nhận được dấu phụ (a/o/u) và
+/// phía sau chỉ còn phụ âm. Dùng khi gõ `w` sau phụ âm cuối (vd "tatw").
+fn hornable_vowel_before_final(ls: &[L]) -> Option<usize> {
+    let i = ls.iter().rposition(|l| is_vowel(l.base))?;
+    if ls[i].shape != Shape::Plain {
+        return None;
+    }
+    if !ls[i + 1..].iter().all(|l| !is_vowel(l.base)) {
+        return None;
+    }
+    matches!(ls[i].base, 'a' | 'o' | 'u').then_some(i)
+}
+
 enum ShapeOutcome {
     Applied,
     Escape,
@@ -584,7 +597,27 @@ fn apply_shape(
             ('a', Shape::Breve) | ('o', Shape::Horn) | ('u', Shape::Horn) => ShapeOutcome::Escape,
             _ => {
                 if method == Method::Telex && !is_vowel(last.base) {
-                    // 'w' đứng sau phụ âm / đầu từ => ư
+                    // 'w' sau phụ âm cuối nhưng âm tiết đã có nguyên âm a/o/u chưa
+                    // có dấu phụ: áp dấu phụ lên nguyên âm đó thay vì thêm "ư" mới.
+                    // Nhờ vậy "tatw" → "tăt" rồi "tatws" → "tắt" (thay vì "tatư").
+                    if let Some(i) = hornable_vowel_before_final(ls) {
+                        match ls[i].base {
+                            'a' => ls[i].shape = Shape::Breve,
+                            'o' => {
+                                ls[i].shape = Shape::Horn;
+                                if i >= 1
+                                    && ls[i - 1].base == 'u'
+                                    && ls[i - 1].shape == Shape::Plain
+                                {
+                                    ls[i - 1].shape = Shape::Horn;
+                                }
+                            }
+                            'u' => ls[i].shape = Shape::Horn,
+                            _ => {}
+                        }
+                        return ShapeOutcome::Applied;
+                    }
+                    // Không có nguyên âm phù hợp: 'w' đứng sau phụ âm / đầu từ => ư
                     ls.push(L {
                         base: 'u',
                         upper,

@@ -120,6 +120,12 @@ impl Runtime {
         self.sleeping
     }
 
+    /// Xoá bộ đệm gõ hiện tại (dùng khi focus chuyển sang cửa sổ của chính RustKey).
+    pub fn reset_session(&mut self) {
+        self.session.reset();
+        self.macro_buf.clear();
+    }
+
     /// Cập nhật trạng thái game (gọi từ luồng dò game). Trả về tin nhắn nếu vừa đổi.
     pub fn poll_game(&mut self) -> Option<String> {
         let now = GAME_ACTIVE.load(Ordering::Relaxed);

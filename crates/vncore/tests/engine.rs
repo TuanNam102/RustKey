@@ -77,6 +77,18 @@ fn telex_w() {
     assert_eq!(telex("dduwowngf"), "đường");
 }
 
+/// `w` gõ sau phụ âm cuối phải áp dấu phụ lên nguyên âm sẵn có, không tạo "ư" mới:
+/// "tatw" → "tăt" và "tatws" → "tắt" (lỗi cũ cho ra "tatư"/"tatứ").
+#[test]
+fn telex_w_sau_phu_am_cuoi() {
+    assert_eq!(telex("tatw"), "tăt");
+    assert_eq!(telex("tatws"), "tắt");
+    assert_eq!(telex("banw"), "băn");
+    // Muốn "ư" thật thì gõ rõ "u" + "w".
+    assert_eq!(telex("tatuw"), "tatư");
+    assert_eq!(simulate("tatws", Method::Telex), "tắt");
+}
+
 #[test]
 fn vni_co_ban() {
     assert_eq!(vni("vie6t5"), "việt");

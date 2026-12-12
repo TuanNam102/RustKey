@@ -151,6 +151,7 @@ extern "system" {
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(name: *const u16) -> HMODULE;
+    fn GetCurrentProcessId() -> u32;
     fn OpenProcess(access: u32, inherit: i32, pid: u32) -> isize;
     fn QueryFullProcessImageNameW(process: isize, flags: u32, name: *mut u16, size: *mut u32) -> i32;
     fn CloseHandle(handle: isize) -> i32;
@@ -380,6 +381,21 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: usize, lparam: isize) -> 
         return CallNextHookEx(0, code, wparam, lparam);
     }
 
+    // Cửa sổ của chính RustKey đang foreground (bảng cài đặt / bảng gõ tắt):
+    // gõ chữ thường phải đi thẳng vào control, không bị IME chuyển đổi. Nếu
+    // không, chữ trong ô nhập bị sửa và bảng gõ tắt có thể bị treo.
+    // Phím chuyển V/E và hotkey vẫn hoạt động bình thường.
+    let own_process = {
+        let fg = GetForegroundWindow();
+        if fg == 0 {
+            false
+        } else {
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(fg, &mut pid);
+            pid == GetCurrentProcessId()
+        }
+    };
+
     let is_up = (kb.flags & LLKHF_UP) != 0;
     let is_shift = matches!(kb.vk_code, 0x10 | VK_LSHIFT | VK_RSHIFT);
     let is_ctrl = matches!(kb.vk_code, 0x11 | VK_LCONTROL | VK_RCONTROL);
@@ -408,6 +424,19 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: usize, lparam: isize) -> 
     let alt = GetAsyncKeyState(VK_MENU) < 0;
     let shift = GetAsyncKeyState(VK_SHIFT) < 0;
 
+    // Trong cửa sổ RustKey: chỉ xử lý tổ hợp Ctrl/Alt (phím chuyển, hotkey),
+    // còn gõ chữ thường thì để nguyên và xoá bộ đệm IME.
+    if own_process && !ctrl && !alt {
+        let mut guard = match RT.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        if let Some(rt) = guard.as_mut() {
+            rt.reset_session();
+        }
+        return CallNextHookEx(0, code, wparam, lparam);
+    }
+
     let ev = key_event_from_vk(kb.vk_code as u16, ctrl, alt, shift);
 
     let action = {
@@ -424,6 +453,8 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: usize, lparam: isize) -> 
     match action {
         Action::Pass => CallNextHookEx(0, code, wparam, lparam),
         Action::Swallow => 1,
+        // Không bơm chữ vào chính cửa sổ RustKey.
+        Action::Rewrite { .. } if own_process => CallNextHookEx(0, code, wparam, lparam),
         Action::Rewrite { backspaces, text } => {
             do_rewrite(backspaces, &text);
             1
@@ -543,7 +574,7 @@ pub fn run_console() {
         SetConsoleOutputCP(65001);
     }
     set_runtime();
-    println!("RustKey 1.1.0 — bộ gõ tiếng Việt");
+    println!("RustKey 1.1.1 — bộ gõ tiếng Việt");
     println!("{}", Runtime::new().status_line());
     println!("Ctrl+Alt+V bật/tắt · Ctrl+Alt+M Telex/VNI · Ctrl+Alt+G ngủ đông khi chơi game");
     println!("Bản có giao diện: chạy RustKey.exe (icon dưới khay hệ thống).\n");

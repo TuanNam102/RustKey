@@ -1381,7 +1381,7 @@ unsafe fn sync_controls(u: &mut Ui) {
     let vi = s.vietnamese_ui;
 
     let title = format!(
-        "RustKey 1.1.0 [{}]{}",
+        "RustKey 1.1.1 [{}]{}",
         if s.enabled { "V" } else { "E" },
         if s.enabled {
             ""
@@ -1608,7 +1608,7 @@ unsafe fn show_about(hwnd: HWND) {
     let vi = s.vietnamese_ui;
     let text = if vi {
         format!(
-            "RustKey 1.1.0\r\n\
+            "RustKey 1.1.1\r\n\
              Bộ gõ tiếng Việt mã nguồn mở viết bằng Rust.\r\n\r\n\
              • Engine Telex/VNI dùng chung vncore.\r\n\
              • Giao diện native Win32, không phụ thuộc thư viện ngoài.\r\n\
@@ -1619,7 +1619,7 @@ unsafe fn show_about(hwnd: HWND) {
         )
     } else {
         format!(
-            "RustKey 1.1.0\r\n\
+            "RustKey 1.1.1\r\n\
              Open-source Vietnamese input method written in Rust.\r\n\r\n\
              • Shared Telex/VNI engine (vncore).\r\n\
              • Native Win32 interface with zero external UI dependencies.\r\n\
@@ -1720,6 +1720,7 @@ unsafe fn shortcut_class_name() -> Vec<u16> {
 }
 
 unsafe fn open_shortcuts_dialog(parent: HWND) {
+    log_ui("shortcuts: open");
     let existing = match SC.lock() {
         Ok(g) => g.as_ref().map(|d| d.hwnd),
         Err(p) => p.into_inner().as_ref().map(|d| d.hwnd),
@@ -1827,10 +1828,12 @@ unsafe fn open_shortcuts_dialog(parent: HWND) {
     ShowWindow(hwnd, SW_SHOW);
     SetForegroundWindow(hwnd);
     SetFocus(edit);
+    log_ui("shortcuts: shown");
     let _ = parent;
 }
 
 unsafe fn save_shortcuts_dialog(hwnd: HWND, edit: HWND) {
+    log_ui("shortcuts: save");
     let len = SendMessageW(edit, WM_GETTEXTLENGTH, 0, 0).max(0) as usize;
     let mut buf = vec![0u16; len + 1];
     SendMessageW(edit, WM_GETTEXT, len + 1, buf.as_mut_ptr() as isize);
@@ -1854,6 +1857,7 @@ unsafe fn save_shortcuts_dialog(hwnd: HWND, edit: HWND) {
         eprintln!("RustKey: không lưu bảng gõ tắt: {e}");
     }
     settings::notify_changed();
+    log_ui("shortcuts: saved");
     DestroyWindow(hwnd);
 }
 
@@ -1883,6 +1887,7 @@ unsafe extern "system" fn sc_wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize
                     }
                 }
                 ID_BTN_CANCEL_SC => {
+                    log_ui("shortcuts: cancel");
                     DestroyWindow(hwnd);
                 }
                 _ => {}
@@ -2036,7 +2041,7 @@ unsafe fn tray_toggle_language(u: &mut Ui) {
 
 // ─────────────────────────── menu khay ───────────────────────────
 
-unsafe fn show_tray_menu(u: &mut Ui) {
+unsafe fn show_tray_menu(hwnd: HWND) {
     let s = settings::get();
     let vi = s.vietnamese_ui;
     let menu = CreatePopupMenu();
@@ -2084,8 +2089,8 @@ unsafe fn show_tray_menu(u: &mut Ui) {
 
     let mut pt = POINT { x: 0, y: 0 };
     GetCursorPos(&mut pt);
-    SetForegroundWindow(u.hwnd);
-    let cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, u.hwnd, std::ptr::null());
+    SetForegroundWindow(hwnd);
+    let cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, hwnd, std::ptr::null());
     DestroyMenu(menu);
 
     match cmd as usize {
@@ -2107,23 +2112,23 @@ unsafe fn show_tray_menu(u: &mut Ui) {
             settings::update_and_save(|s| s.autostart = on);
         }
         CMD_CLIPBOARD => {
-            let ok = normalize_clipboard(u.hwnd);
+            let ok = normalize_clipboard(hwnd);
             let msg = if ok {
                 t(vi, "Đã chuẩn hoá Clipboard sang Unicode", "Clipboard normalized to Unicode").to_string()
             } else {
                 t(vi, "Không đọc được Clipboard", "Could not read the clipboard").to_string()
             };
-            settings::notify(msg.clone());
-            show_balloon(u, &msg);
+            settings::notify(msg);
         }
-        CMD_OPEN => show_window(u),
+        CMD_OPEN => {
+            with_ui(|u| show_window(u));
+        }
         CMD_QUIT => {
-            u.quitting = true;
-            PostMessageW(u.hwnd, WM_CLOSE, 0, 0);
+            with_ui(|u| u.quitting = true);
+            PostMessageW(hwnd, WM_CLOSE, 0, 0);
         }
         _ => {}
     }
-    sync_controls(u);
 }
 
 // ─────────────────────────── window proc ───────────────────────────
@@ -2172,12 +2177,40 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
         WM_COMMAND => {
             let id = wp & 0xFFFF;
             log_ui(&format!("WM_COMMAND id={id}"));
+            // Các lệnh mở hộp thoại/menu hoặc ShellExecute được xử lý ngoài
+            // khoá UI: chúng có thể chạy vòng lặp message lồng nhau, và nếu
+            // giữ khoá UI ở đây thì WM_TIMER sẽ tự khoá chính nó (treo app).
+            match id {
+                ID_BTN_HELP => {
+                    unsafe { show_help(hwnd) };
+                    return 0;
+                }
+                ID_BTN_ABOUT => {
+                    unsafe { show_about(hwnd) };
+                    return 0;
+                }
+                ID_BTN_SHORTCUTS => {
+                    unsafe { open_shortcuts_dialog(hwnd) };
+                    return 0;
+                }
+                ID_LNK_HOME => {
+                    unsafe {
+                        ShellExecuteW(
+                            hwnd,
+                            wide("open").as_ptr(),
+                            wide(REPO_URL).as_ptr(),
+                            std::ptr::null(),
+                            std::ptr::null(),
+                            SW_SHOW,
+                        );
+                    }
+                    return 0;
+                }
+                _ => {}
+            }
             with_ui(|u| unsafe {
                 match id {
-                    ID_BTN_HELP => show_help(hwnd),
-                    ID_BTN_ABOUT => show_about(hwnd),
                     ID_BTN_DEFAULTS => reset_defaults(u),
-                    ID_BTN_SHORTCUTS => open_shortcuts_dialog(hwnd),
                     ID_BTN_METHOD_OPTS => {
                         let s = settings::update_and_save(|s| s.method = s.method.next());
                         sync_controls(u);
@@ -2190,16 +2223,6 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                     ID_BTN_EXIT => {
                         u.quitting = true;
                         PostMessageW(hwnd, WM_CLOSE, 0, 0);
-                    }
-                    ID_LNK_HOME => {
-                        ShellExecuteW(
-                            hwnd,
-                            wide("open").as_ptr(),
-                            wide(REPO_URL).as_ptr(),
-                            std::ptr::null(),
-                            std::ptr::null(),
-                            SW_SHOW,
-                        );
                     }
                     ID_RAD_CTRL_SHIFT
                     | ID_RAD_ALT_Z
@@ -2261,7 +2284,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: usize, lp: isize) -
                     with_ui(|u| unsafe { tray_toggle_language(u) });
                 }
                 WM_RBUTTONUP => {
-                    with_ui(|u| unsafe { show_tray_menu(u) });
+                    // Menu khay chạy vòng lặp message lồng nhau: không giữ khoá UI.
+                    let hwnd = with_ui(|u| u.hwnd);
+                    if let Some(hwnd) = hwnd {
+                        show_tray_menu(hwnd);
+                        with_ui(|u| unsafe { sync_controls(u) });
+                    }
                 }
                 _ => {}
             };
@@ -2388,7 +2416,7 @@ pub fn run() {
         let hwnd = CreateWindowExW(
             WS_EX_APPWINDOW,
             cls.as_ptr(),
-            wide("RustKey 1.1.0").as_ptr(),
+            wide("RustKey 1.1.1").as_ptr(),
             style,
             {
                 let dc = GetDC(0);

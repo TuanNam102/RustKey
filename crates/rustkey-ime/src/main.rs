@@ -28,7 +28,7 @@ fn main() {
                 return;
             }
             "--version" | "-V" => {
-                println!("RustKey 1.1.0 (engine vncore {})", env!("CARGO_PKG_VERSION"));
+                println!("RustKey 1.1.1 (engine vncore {})", env!("CARGO_PKG_VERSION"));
                 return;
             }
             _ => {}
